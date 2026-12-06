@@ -146,6 +146,18 @@ async def retranslate(jid: str, request: Request):
     return j
 
 
+@app.post("/api/jobs/{jid}/resume")
+def resume(jid: str):
+    """Carry on translating from where a stopped job left off (the lines already translated are kept)."""
+    j = _job(jid)
+    if j["translator"] == "ai" and not config.load().get("api_key"):
+        raise HTTPException(400, "Add an AI key in Settings first, or choose the offline translation.")
+    r = jobs.resume(jid)
+    if r is None:
+        raise HTTPException(409, "There is nothing to resume: the job is running, or it never finished listening.")
+    return r
+
+
 @app.post("/api/jobs/{jid}/cancel")
 def cancel(jid: str):
     _job(jid)

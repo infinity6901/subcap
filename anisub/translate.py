@@ -8,7 +8,37 @@ import json, re, time, urllib.error, urllib.request
 
 
 class TranslateError(Exception):
-    """Something the person can fix (a wrong key, no connection); the message says what."""
+    """Something the person can fix (a wrong key, no connection); the message says what. `transient` means "the service
+    is busy or unreachable": trying again later can work, so the job waits and resumes by itself."""
+
+    def __init__(self, message: str, transient: bool = False):
+        super().__init__(message)
+        self.transient = transient
+
+
+class _Pacer:
+    """Keeps requests to the AI service at a polite pace: at most `rpm` a minute, and slower still for a while after the
+    service has said it is overloaded (each "slow down" doubles the gap, up to 8 times; each success eases it back)."""
+
+    def __init__(self):
+        self.last, self.factor = 0.0, 1.0
+
+    def wait(self, rpm: float) -> None:
+        gap = 60.0 / max(1.0, float(rpm or 12)) * self.factor
+        delay = self.last + gap - _now()
+        if delay > 0 and not _FAST:
+            _sleep(delay)
+        self.last = _now()
+
+    def throttled(self) -> None:
+        self.factor = min(8.0, self.factor * 2)
+
+    def ok(self) -> None:
+        self.factor = max(1.0, self.factor * 0.8)
+
+
+_now, _sleep = time.monotonic, time.sleep       # tests replace these
+pacer = _Pacer()
 
 
 SYSTEM = """You are a professional anime subtitle translator (Japanese to English).
@@ -35,6 +65,7 @@ def _system(opts: dict) -> str:
 
 
 def _chat(settings: dict, system: str, user: str, timeout: float = 120.0, tries: int = 4) -> str:
+    pacer.wait(settings.get("ai_rpm", 12))
     base = (settings.get("base_url") or "").rstrip("/")
     if not base or not settings.get("api_key"):
         raise TranslateError("No AI service is set up. Open Settings and add a key, or choose the offline translation.")
@@ -47,6 +78,7 @@ def _chat(settings: dict, system: str, user: str, timeout: float = 120.0, tries:
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 data = json.load(r)
+            pacer.ok()
             return data["choices"][0]["message"]["content"] or ""
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:300]
@@ -56,16 +88,20 @@ def _chat(settings: dict, system: str, user: str, timeout: float = 120.0, tries:
                 raise TranslateError(f"The AI service does not know the address or model ({settings.get('base_url')}, {settings.get('ai_model')}). {detail}")
             if e.code not in (408, 409, 425, 429, 500, 502, 503, 504):
                 raise TranslateError(f"The AI service said HTTP {e.code}: {detail}")
+            if e.code == 429 and re.search(r"per ?day|daily|PerDay", detail):
+                raise TranslateError("The AI service says today's free allowance is used up. Resume later (or tomorrow), or choose another model in Settings. " + detail[:160])
+            if e.code == 429:
+                pacer.throttled()
             wait = e.headers.get("Retry-After") if e.headers else None
             last = f"HTTP {e.code}"
-            delay = min(60.0, float(wait)) if wait and wait.replace(".", "", 1).isdigit() else min(30.0, 2.0 * (2 ** attempt))
+            delay = min(120.0, float(wait)) if wait and wait.replace(".", "", 1).isdigit() else min(60.0, 4.0 * (2 ** attempt))
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
-            last, delay = str(getattr(e, "reason", e)), min(30.0, 2.0 * (2 ** attempt))
+            last, delay = str(getattr(e, "reason", e)), min(30.0, 4.0 * (2 ** attempt))
         except (KeyError, IndexError, ValueError):
             last, delay = "an answer in an unexpected shape", 1.0
         if attempt + 1 < tries:
             time.sleep(delay if not _FAST else 0)
-    raise TranslateError(f"The AI service could not be reached ({last}). Check the connection and try again.")
+    raise TranslateError(f"The AI service is busy or could not be reached ({last}).", transient=True)
 
 
 _FAST = False          # tests set this so a retry does not wait
@@ -92,27 +128,31 @@ def _parse(text: str) -> dict[int, str]:
 
 
 def translate_ai(cues: list[dict], settings: dict, opts: dict | None = None, progress=lambda f, msg="": None,
-                 batch: int = 30, context: int = 6, on_batch=lambda cues: None) -> list[dict]:
-    """Fill each cue's "en". Lines that cannot be translated stay empty (and are shown in Japanese on export)."""
+                 batch: int | None = None, context: int = 6, on_batch=lambda cues: None, only_missing: bool = True) -> list[dict]:
+    """Fill each cue's "en". Lines that already have English are skipped (that is how a stopped job carries on from where it
+    was); lines that cannot be translated stay empty (and show in Japanese on export). Few, large requests: `batch` lines
+    each, at the pace in settings (ai_rpm)."""
     opts = {**{"keep_honorifics": settings.get("keep_honorifics", True)}, **(opts or {})}
+    batch = batch or int(settings.get("ai_batch", 40))
     system = _system(opts)
-    todo = [i for i, c in enumerate(cues) if (c.get("ja") or "").strip()]
+    todo = [i for i, c in enumerate(cues) if (c.get("ja") or "").strip() and not (only_missing and (c.get("en") or "").strip())]
+    total = max(1, len(todo))
     done = 0
-    for s in range(0, len(todo), batch):
-        ids = todo[s:s + batch]
-        before = [i for i in range(todo[s] - 1, -1, -1) if cues[i].get("en")][:context][::-1]
-        ctx = "".join(f"{cues[i]['ja']} => {cues[i]['en']}\n" for i in before)
-        got = _ask(settings, system, cues, ids, ctx)
-        missing = [i for i in ids if not got.get(i)]
-        if missing:                                    # ask again for just those, then one by one
-            got.update(_ask(settings, system, cues, missing, ctx))
-            for i in [i for i in missing if not got.get(i)]:
-                got.update(_ask(settings, system, cues, [i], ctx))
-        for i in ids:
-            cues[i]["en"] = got.get(i, "")
-        done += len(ids)
-        progress(done / max(1, len(todo)), "")
-        on_batch(cues)                                 # the page shows each batch as soon as it is translated
+    for rnd in range(3):                                # round 1: everything; rounds 2 and 3: only what the service skipped
+        ids_all = todo if rnd == 0 else [i for i in todo if not cues[i].get("en")]
+        for s in range(0, len(ids_all), batch):
+            ids = ids_all[s:s + batch]
+            before = [i for i in range(ids[0] - 1, -1, -1) if cues[i].get("en")][:context][::-1]
+            ctx = "".join(f"{cues[i]['ja']} => {cues[i]['en']}\n" for i in before)
+            got = _ask(settings, system, cues, ids, ctx)
+            for i in ids:
+                if got.get(i):
+                    cues[i]["en"] = got[i]
+            done = sum(1 for i in todo if cues[i].get("en"))
+            progress(done / total, "")
+            on_batch(cues)                              # the page shows each batch, and it is saved, as soon as it is translated
+        if all(cues[i].get("en") for i in todo):
+            break
     return cues
 
 

@@ -29,6 +29,8 @@ DEFAULTS = {
     "device": "auto",             # auto | cuda | cpu
     "max_chars": 28,              # longest Japanese subtitle line before it is cut
     "keep_honorifics": True,      # -san, -kun, -senpai stay in the English
+    "ai_rpm": 12,                 # most requests a minute sent to the AI service (free plans are strict; lower is gentler)
+    "ai_batch": 40,               # lines per request: fewer, larger requests
 }
 
 _lock = threading.Lock()

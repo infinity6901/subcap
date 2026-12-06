@@ -123,3 +123,60 @@ def test_tighten_uses_the_first_and_last_word_and_never_holds_a_line_longer_than
 def test_clean_tightens_every_line():
     out = asr.clean([dict(text="なに", logprob=-0.2, no_speech=0, compression=1, start=0, end=9, words=[(5.0, 5.4, "なに")])])
     assert (out[0]["start"], out[0]["end"]) == (5.0, 5.4)
+
+
+def test_requests_are_paced_and_slow_down_further_after_an_overload(ai):
+    clock = {"t": 1000.0}; slept = []
+    translate._now = lambda: clock["t"]
+    translate._sleep = lambda s: (slept.append(round(s, 2)), clock.__setitem__("t", clock["t"] + s))
+    translate._FAST = False
+    translate.pacer.last, translate.pacer.factor = 0.0, 1.0
+    try:
+        s = {**settings(ai), "ai_rpm": 12}                                  # 12 a minute = one every 5 seconds
+        translate.translate_ai(cues(3), s, batch=1)
+        assert slept == [5.0, 5.0] and len(ai.requests) == 3                # the first goes at once, the others wait their turn
+        slept.clear()
+        ai.script.append(lambda b: (429, {"error": "slow"}, {"Retry-After": "0"}))
+        translate.translate_ai(cues(1), s, batch=1)
+        assert translate.pacer.factor > 1.0 and max(slept) >= 5.0           # after "slow down" the gap grows
+        before = translate.pacer.factor
+        translate.translate_ai(cues(2), s, batch=1)
+        assert translate.pacer.factor < before                               # and eases back once requests succeed
+    finally:
+        translate._now, translate._sleep, translate._FAST = __import__("time").monotonic, __import__("time").sleep, True
+        translate.pacer.last, translate.pacer.factor = 0.0, 1.0
+
+
+def test_it_sends_few_large_requests(ai):
+    translate.translate_ai(cues(100), settings(ai))
+    assert len(ai.requests) == 3                                            # 40 + 40 + 20 lines
+
+
+def test_lines_that_already_have_english_are_not_sent_again(ai):
+    cu = cues(4); cu[0]["en"] = "done"; cu[1]["en"] = "done too"
+    translate.translate_ai(cu, settings(ai), batch=10)
+    user = ai.requests[0]["messages"][1]["content"].split("Translate these lines:")[-1]
+    assert "2: 行2" in user and "3: 行3" in user and "0: " not in user and "1: " not in user
+    assert [c["en"] for c in cu] == ["done", "done too", "EN(行2)", "EN(行3)"]
+    translate.translate_ai(cu, settings(ai), only_missing=False, batch=10)          # "translate again" does everything
+    assert cu[0]["en"] == "EN(行0)"
+
+
+def test_giving_up_after_overload_is_marked_transient_and_a_daily_limit_is_not(ai):
+    ai.script += [lambda b: (503, {"error": "busy"}, {})] * 4
+    with pytest.raises(translate.TranslateError) as e:
+        translate.translate_ai(cues(1), settings(ai))
+    assert e.value.transient
+    ai.script.append(lambda b: (429, {"error": {"message": "Quota exceeded for metric ... PerDay"}}, {}))
+    with pytest.raises(translate.TranslateError, match="allowance is used up") as e2:
+        translate.translate_ai(cues(1), settings(ai))
+    assert not e2.value.transient
+
+
+def test_progress_after_a_failure_is_kept_in_the_cues(ai):
+    ai.script.append(lambda b: ai.default(b))                                # the first batch works
+    ai.script += [lambda b: (503, {"error": "busy"}, {})] * 4                # then the service falls over
+    cu = cues(4)
+    with pytest.raises(translate.TranslateError):
+        translate.translate_ai(cu, settings(ai), batch=2)
+    assert [c["en"] for c in cu] == ["EN(行0)", "EN(行1)", "", ""]

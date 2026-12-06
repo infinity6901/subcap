@@ -18,6 +18,9 @@ _q: "queue.Queue[tuple[str, str]]" = queue.Queue()
 _cancel: set[str] = set()
 _worker: threading.Thread | None = None
 
+# When the AI service is busy or unreachable partway, the job waits and carries on from the line where it stopped.
+AUTO_RETRY = [30, 60, 120, 300, 600]            # seconds to wait before each new attempt
+
 STAGES = {"audio": (0.0, 0.05), "listen": (0.05, 0.65), "translate": (0.65, 0.98)}
 
 
@@ -73,13 +76,21 @@ def cues(jid: str) -> list[dict]:
 def _publish(jid: str, cu: list[dict]) -> None:
     """Show lines that are not final yet (the page reads them while the job runs). `rev` tells the page something changed."""
     save_cues(jid, cu)
-    _bump(jid)
+    _bump(jid, pending=_pending(jid, cu))
 
 
-def _bump(jid: str) -> None:
+def _pending(jid: str, cu: list[dict]) -> int:
+    """How many lines still have no English (0 when no English was asked for)."""
+    with _lock:
+        mode = _jobs.get(jid, {}).get("mode", "ja")
+    return 0 if mode == "ja" else sum(1 for c in cu if (c.get("ja") or "").strip() and not (c.get("en") or "").strip())
+
+
+def _bump(jid: str, **fields) -> None:
     with _lock:
         if jid in _jobs:
             _jobs[jid]["rev"] = _jobs[jid].get("rev", 0) + 1
+            _jobs[jid].update(fields)
 
 
 def save_cues(jid: str, new: list[dict]) -> list[dict]:
@@ -151,6 +162,19 @@ def retranslate(jid: str, options: dict) -> dict | None:
         snap = dict(j)
     _save(snap)
     _enqueue(jid, "translate")
+    return snap
+
+
+def resume(jid: str) -> dict | None:
+    """Carry on translating from the first line that has no English. Only for a job whose listening finished."""
+    with _lock:
+        j = _jobs.get(jid)
+        if not j or j["status"] in ("queued", "running") or not j.get("listened") or j["mode"] == "ja":
+            return None
+        j.update(status="queued", stage="waiting", progress=0.0, message="")
+        snap = dict(j)
+    _save(snap)
+    _enqueue(jid, "resume")
     return snap
 
 
@@ -247,16 +271,18 @@ def _run(jid: str, what: str) -> None:
             raise media.MediaError("The video file is not there any more (was it moved or deleted?).")
         mode, translator = job["mode"], job["translator"]
         existing = cues(jid)
-        if what == "translate" and any(c.get("ja") for c in existing):
-            cu = existing                                   # the listening is done; only the English is redone
-            for c in cu:
-                c["en"] = ""
+        if what in ("translate", "resume") and any(c.get("ja") for c in existing):
+            cu = existing                                   # the listening is done; only the English is (re)done
+            if what == "translate":
+                for c in cu:
+                    c["en"] = ""
         else:
             cu = _listen(jid, src, d, settings, opts, mode, translator)
+            _set(jid, listened=True)
         if mode != "ja" and any(c.get("ja") for c in cu):
             cu = _translate(jid, cu, d, settings, opts, translator)
         save_cues(jid, cu)
-        _bump(jid)
+        _bump(jid, pending=_pending(jid, cu))
         _set(jid, status="done", stage="done", progress=1.0, message="" if cu else "No speech was found in this file.")
     except Cancelled:
         _set(jid, status="cancelled", message="Stopped.")
@@ -283,13 +309,40 @@ def _listen(jid, src, d, settings, opts, mode, translator) -> list[dict]:
     return subs.shape([{"start": s["start"], "end": s["end"], "ja": s["text"], "en": "", "words": s.get("words")} for s in segs], max_chars=mc)
 
 
+def _wait(jid: str, seconds: float, message: str) -> None:
+    """Wait for a while, counting down on the page, and stop at once if the person stops the job."""
+    end = time.monotonic() + seconds
+    while True:
+        left = end - time.monotonic()
+        if jid in _cancel:
+            raise Cancelled()
+        if left <= 0:
+            return
+        _set(jid, message=message.replace("{t}", f"{int(left) // 60}:{int(left) % 60:02d}"))
+        time.sleep(min(1.0, left) if not _NOWAIT else 0)
+
+
+_NOWAIT = False                                       # tests set this so waiting does not take time
+
+
 def _translate(jid, cu, d, settings, opts, translator) -> list[dict]:
     report = _reporter(jid, "translate")
     if translator == "ai":
         _set(jid, stage="translate", message="Translating")
         o = {"glossary": translate.parse_glossary(opts.get("glossary", "")), "notes": opts.get("notes", ""), "keep_honorifics": opts.get("keep_honorifics", True)}
         _publish(jid, cu)
-        return translate.translate_ai(cu, settings, o, report, on_batch=lambda c: _publish(jid, c))
+        for attempt in range(len(AUTO_RETRY) + 1):
+            try:
+                return translate.translate_ai(cu, settings, o, report, on_batch=lambda c: _publish(jid, c))
+            except translate.TranslateError as e:
+                _publish(jid, cu)                           # what was translated before it stopped is kept
+                if not e.transient or attempt >= len(AUTO_RETRY):
+                    if e.transient:
+                        e = translate.TranslateError(f"{e} Gave up after {attempt + 1} tries; press Resume to carry on from where it stopped.")
+                    raise e
+                _wait(jid, AUTO_RETRY[attempt], f"The AI service is busy. Carrying on from line {sum(1 for c in cu if c.get('en')) + 1} "
+                                                f"in {{t}} (attempt {attempt + 2} of {len(AUTO_RETRY) + 1})")
+        return cu
     _set(jid, stage="translate", message="Listening again for Whisper's English")
     wav = d / "audio.wav"
     if not wav.exists():

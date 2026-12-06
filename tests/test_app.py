@@ -265,3 +265,76 @@ def test_english_arrives_batch_by_batch_while_translating(env, video):
     finally:
         jobs._publish = orig
     assert seen[-1] == ["EN(こんにちは。)", "EN(なに？)"] and ["", ""] in seen                  # first the Japanese alone, then the English
+
+
+@pytest.fixture()
+def quick(env):
+    """One line per AI request, no waiting between attempts."""
+    config.save({"ai_batch": 1})
+    old = jobs.AUTO_RETRY[:], jobs._NOWAIT
+    jobs._NOWAIT = True
+    yield
+    jobs.AUTO_RETRY[:] = old[0]; jobs._NOWAIT = old[1]; config.save({"ai_batch": 40})
+
+
+def busy(n):
+    return [lambda b: (503, {"error": "busy"}, {})] * n
+
+
+def asked_for(ai, text):
+    return sum(1 for r in ai.requests if f": {text}" in r["messages"][1]["content"].split("Translate these lines:")[-1])
+
+
+def test_a_busy_service_makes_the_job_wait_and_carry_on_from_the_line_where_it_stopped(env, quick, video):
+    c, _, ai = env
+    jobs.AUTO_RETRY[:] = [0, 0]
+    ai.script.append(lambda b: ai.default(b))              # line 1 works, then the service is overloaded for one whole attempt
+    ai.script += busy(4)
+    j = wait(c, start(c, video, mode="both", translator="ai"))
+    assert j["status"] == "done" and [x["en"] for x in j["cues"]] == ["EN(こんにちは。)", "EN(なに？)"] and j["pending"] == 0
+    assert asked_for(ai, "こんにちは。") == 1               # the first line was not asked for again
+
+
+def test_when_the_service_stays_busy_the_job_stops_with_what_it_has_and_can_be_resumed(env, quick, video):
+    c, _, ai = env
+    jobs.AUTO_RETRY[:] = [0]
+    ai.script.append(lambda b: ai.default(b))
+    ai.script += busy(8)                                    # two attempts, both fail
+    j = wait(c, start(c, video, mode="both", translator="ai"))
+    assert j["status"] == "error" and "Resume" in j["message"] and j["listened"] and j["pending"] == 1
+    assert [x["en"] for x in j["cues"]] == ["EN(こんにちは。)", ""]
+    n = len(ai.requests)
+    assert c.post(f"/api/jobs/{j['id']}/resume").status_code == 200
+    done = wait(c, j["id"])
+    assert done["status"] == "done" and done["pending"] == 0 and [x["en"] for x in done["cues"]][1] == "EN(なに？)"
+    assert len(ai.requests) == n + 1                        # only the missing line was sent
+
+
+def test_a_daily_limit_does_not_keep_retrying(env, quick, video):
+    c, _, ai = env
+    jobs.AUTO_RETRY[:] = [0, 0, 0]
+    ai.script.append(lambda b: (429, {"error": {"message": "limit PerDay"}}, {}))
+    j = wait(c, start(c, video, mode="en", translator="ai"))
+    assert j["status"] == "error" and "allowance" in j["message"] and len(ai.requests) == 1
+
+
+def test_stopping_a_job_that_is_waiting_for_the_service_works_at_once(env, quick, video, monkeypatch):
+    c, _, ai = env
+    monkeypatch.setattr(jobs, "_NOWAIT", False)
+    jobs.AUTO_RETRY[:] = [30]
+    ai.script += busy(4)
+    jid = start(c, video, mode="en", translator="ai")
+    for _ in range(200):
+        if "busy" in c.get(f"/api/jobs/{jid}").json()["message"]:
+            break
+        time.sleep(0.05)
+    assert "in 0:" in c.get(f"/api/jobs/{jid}").json()["message"]
+    c.post(f"/api/jobs/{jid}/cancel")
+    assert wait(c, jid, t=10)["status"] == "cancelled"
+
+
+def test_resume_is_refused_when_there_is_nothing_to_resume(env, video):
+    c, _, _ = env
+    jid = start(c, video, mode="ja"); wait(c, jid)
+    assert c.post(f"/api/jobs/{jid}/resume").status_code == 409
+    assert c.post("/api/jobs/nope/resume").status_code == 404
