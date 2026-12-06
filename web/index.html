@@ -44,7 +44,7 @@ textarea{min-height:70px;resize:vertical}
 .tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}.tools select,.tools input{width:auto}
 .cues{max-height:68vh;overflow:auto;border:1px solid var(--line);border-radius:10px}
 .cue{display:grid;grid-template-columns:70px 70px 1fr 1fr auto;gap:6px;padding:6px;border-bottom:1px solid var(--line);align-items:start}
-.cue.active{background:var(--hl)}.cue input[type=number]{padding:5px;font-size:13px}.cue textarea{min-height:40px;padding:5px 7px;font-size:14px}
+.cues.locked textarea,.cues.locked input,.cues.locked .x{pointer-events:none;opacity:.75}.cue.active{background:var(--hl)}.cue input[type=number]{padding:5px;font-size:13px}.cue textarea{min-height:40px;padding:5px 7px;font-size:14px}
 .cue .x{display:flex;flex-direction:column;gap:3px}
 @media (max-width:900px){.cue{grid-template-columns:1fr 1fr}.cue textarea{grid-column:1/-1}}
 dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);max-width:520px;width:calc(100% - 24px);padding:20px}
@@ -148,7 +148,7 @@ dialog::backdrop{background:#0007}
 
 <script>
 const $ = s => document.querySelector(s);
-let ST = null, jobId = null, cues = [], dirty = false, pollT = null;
+let ST = null, jobId = null, cues = [], dirty = false, pollT = null, running = false, rev = 0;
 const toast = (m, bad) => { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; t.style.background = bad ? 'var(--bad)' : ''; t.style.color = bad ? '#fff' : ''; clearTimeout(t._t); t._t = setTimeout(() => t.style.display = 'none', 4200); };
 async function api(url, opt) {
   const r = await fetch(url, opt);
@@ -213,7 +213,7 @@ async function refresh() {
   </div>`).join('') : '<div class="msg">Nothing yet.</div>';
   const busy = list.some(x => x.status === 'running' || x.status === 'queued');
   clearTimeout(pollT); pollT = setTimeout(refresh, busy ? 1200 : 5000);
-  if (jobId) { const cur = list.find(x => x.id === jobId); if (cur && cur._seen !== cur.status) syncEditorStatus(cur); }
+  if (jobId) { const cur = list.find(x => x.id === jobId); if (cur && ((cur.rev || 0) !== rev || cur.status !== lastStatus || cur.status === 'running')) await syncEditor(cur); }
 }
 $('#jobs').onclick = async e => {
   const c = e.target.closest('[data-cancel]'), d = e.target.closest('[data-del]');
@@ -226,18 +226,32 @@ $('#jobs').onclick = async e => {
 let lastStatus = '';
 async function openEd(id) {
   const job = await j('/api/jobs/' + id);
-  jobId = id; cues = job.cues; dirty = false; lastStatus = job.status;
+  jobId = id; cues = job.cues; dirty = false; lastStatus = job.status; rev = job.rev || 0; running = job.status === 'running' || job.status === 'queued';
   $('#editor').classList.add('on'); $('#edTitle').textContent = job.name;
   $('#dlMode').value = job.mode; $('#rtMode').value = job.mode; $('#rtTr').value = job.translator; $('#rtGloss').value = (job.options.glossary || '');
   $('#vid').src = '/api/jobs/' + id + '/video';
-  $('#edMsg').textContent = job.status === 'done' ? '' : (job.message || job.status);
+  setEdMsg(job);
   drawCues(); $('#editor').scrollIntoView({ behavior: 'smooth' });
 }
-function syncEditorStatus(cur) { if (cur.status !== lastStatus && cur.status === 'done') { lastStatus = cur.status; openEd(cur.id); } else lastStatus = cur.status; }
+function setEdMsg(job) {
+  const run = job.status === 'running' || job.status === 'queued';
+  $('#edMsg').textContent = run ? ({ audio: 'Reading the file', listen: 'Listening', translate: 'Translating', waiting: 'Waiting' }[job.stage] || job.stage) + ' ' + Math.round(job.progress * 100) + '% — lines appear as they are heard; editing opens when it is done' : (job.status === 'done' ? '' : (job.message || job.status));
+  $('#save').disabled = run;
+}
+// the open episode is still being made: show the lines that are ready, keep the place the person is reading at
+async function syncEditor(cur) {
+  const job = await j('/api/jobs/' + cur.id);
+  const box = $('#cues'), atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;
+  const was = lastStatus; lastStatus = job.status; rev = job.rev || 0; running = job.status === 'running' || job.status === 'queued';
+  if (!dirty || !running) { cues = job.cues; dirty = false; drawCues(); if (running && atEnd) box.scrollTop = box.scrollHeight; }
+  setEdMsg(job);
+  if (was !== job.status && !running) toast(job.status === 'done' ? 'Done: you can edit now' : (job.message || job.status), job.status === 'error');
+}
 function closeEd() { if (dirty && !confirm('You have unsaved changes. Close anyway?')) return; jobId = null; $('#editor').classList.remove('on'); $('#vid').removeAttribute('src'); }
 $('#closeEd').onclick = closeEd;
 function drawCues() {
   $('#count').textContent = cues.length + ' lines';
+  $('#cues').classList.toggle('locked', running);
   $('#cues').innerHTML = cues.map((c, i) => `<div class="cue" data-i="${i}">
     <input type="number" step="0.05" value="${c.start}" data-f="start"><input type="number" step="0.05" value="${c.end}" data-f="end">
     <textarea data-f="ja" placeholder="Japanese">${esc(c.ja)}</textarea><textarea data-f="en" placeholder="English">${esc(c.en)}</textarea>

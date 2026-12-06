@@ -92,7 +92,7 @@ def _parse(text: str) -> dict[int, str]:
 
 
 def translate_ai(cues: list[dict], settings: dict, opts: dict | None = None, progress=lambda f, msg="": None,
-                 batch: int = 30, context: int = 6) -> list[dict]:
+                 batch: int = 30, context: int = 6, on_batch=lambda cues: None) -> list[dict]:
     """Fill each cue's "en". Lines that cannot be translated stay empty (and are shown in Japanese on export)."""
     opts = {**{"keep_honorifics": settings.get("keep_honorifics", True)}, **(opts or {})}
     system = _system(opts)
@@ -112,6 +112,7 @@ def translate_ai(cues: list[dict], settings: dict, opts: dict | None = None, pro
             cues[i]["en"] = got.get(i, "")
         done += len(ids)
         progress(done / max(1, len(todo)), "")
+        on_batch(cues)                                 # the page shows each batch as soon as it is translated
     return cues
 
 

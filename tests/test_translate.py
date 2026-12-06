@@ -108,3 +108,18 @@ def test_model_choice_follows_the_device_and_task():
     assert asr.Engine.pick({"device": "cuda", "asr_model": "auto"}) == ("deepdml/faster-whisper-large-v3-turbo-ct2", "cuda", "int8_float16")
     assert asr.Engine.pick({"device": "cuda", "asr_model": "kotoba-tech/kotoba-whisper-v2.0-faster"}, "translate")[0] == "medium"
     assert asr.Engine.pick({"device": "cuda", "asr_model": "large-v3"}, "translate")[0] == "large-v3"
+
+
+def test_tighten_uses_the_first_and_last_word_and_never_holds_a_line_longer_than_it_can_be_spoken():
+    seg = {"start": 4.34, "end": 14.82, "text": "マジオイコリオス", "words": [(6.1, 6.6, "マジ"), (6.6, 7.4, "オイ"), (7.4, 12.0, "コリオス")]}
+    t = asr.tighten(seg)
+    assert t["start"] == 6.1 and 8.0 < t["end"] < 8.5                    # the last word was stretched over silence: shortened
+    t2 = asr.tighten({"start": 4.34, "end": 14.82, "text": "マジオイコリオス", "words": []})
+    assert t2["start"] == 4.34 and abs(t2["end"] - (4.34 + 1.0 + 0.4 * 8)) < 1e-6      # no words: only the speed limit
+    ok = asr.tighten({"start": 0, "end": 2, "text": "こんにちは", "words": [(0.3, 1.5, "こんにちは")]})
+    assert (ok["start"], ok["end"]) == (0.3, 1.5)
+
+
+def test_clean_tightens_every_line():
+    out = asr.clean([dict(text="なに", logprob=-0.2, no_speech=0, compression=1, start=0, end=9, words=[(5.0, 5.4, "なに")])])
+    assert (out[0]["start"], out[0]["end"]) == (5.0, 5.4)

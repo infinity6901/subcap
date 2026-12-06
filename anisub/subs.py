@@ -56,6 +56,25 @@ def split_text(text: str, limit: int) -> list[str]:
     return [p for p in pieces if p]
 
 
+def _word_times(words, parts: list[str]):
+    """Where each piece of a split line starts and ends, from the times of its words. None when the words do not spell the
+    same text as the pieces (then the caller divides the time by length instead)."""
+    spans, pos = [], 0
+    for ws, we, wt in words:
+        t = "".join(wt.split())
+        spans.append((pos, pos + len(t), ws, we)); pos += len(t)
+    if pos != sum(len("".join(p.split())) for p in parts) or "".join("".join(w[2].split()) for w in words) != "".join("".join(p.split()) for p in parts):
+        return None
+    out, a = [], 0
+    for p in parts:
+        n = len("".join(p.split()))
+        if n == 0:
+            return None
+        first = next(s for s in spans if s[1] > a); last = next(s for s in spans if s[1] >= a + n)
+        out.append((first[2], last[3])); a += n
+    return [(s, min(e, out[i + 1][0]) if i + 1 < len(out) else e) for i, (s, e) in enumerate(out)]
+
+
 def shape(cues: list[dict], max_chars: int = 28, min_len: float = 0.8, max_len: float = 7.0, gap: float = 0.04) -> list[dict]:
     """Make cues comfortable to read: no overlap, long ones split in proportion to their text, tiny ones kept on screen
     long enough (borrowing from the silence after them, never from the next cue)."""
@@ -69,8 +88,13 @@ def shape(cues: list[dict], max_chars: int = 28, min_len: float = 0.8, max_len: 
         if len(parts) <= 1:
             out.append({"start": c["start"], "end": c["end"], "ja": text, "en": en})
             continue
+        times = _word_times(c.get("words") or [], parts)
+        if times:                                                    # cut where the words really are
+            for i, (p, (t0, t1)) in enumerate(zip(parts, times)):
+                out.append({"start": t0, "end": t1, "ja": p, "en": en if i == 0 else ""})
+            continue
         total, t = sum(len(p) for p in parts), c["start"]
-        for i, p in enumerate(parts):                                # time in proportion to the text
+        for i, p in enumerate(parts):                                # no word times: in proportion to the text
             d = (c["end"] - c["start"]) * len(p) / total
             out.append({"start": t, "end": t + d, "ja": p, "en": en if i == 0 else ""})
             t += d

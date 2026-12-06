@@ -12,11 +12,14 @@ translate._FAST = True
 class FakeEngine:
     """Stands in for the speech model: returns fixed lines, and remembers what it was asked."""
     def __init__(self):
-        self.calls, self.gate = [], None
-    def transcribe(self, audio, task="transcribe", progress=lambda f, m="": None, settings=None):
+        self.calls, self.gate, self.heard = [], None, threading.Event()
+    def transcribe(self, audio, task="transcribe", progress=lambda f, m="": None, settings=None, on_segments=None):
         assert Path(audio).exists()
         self.calls.append(task)
         progress(0.5)
+        if on_segments and task == "transcribe":                 # the first line is heard; then the engine is held up here
+            on_segments([dict(start=1.0, end=3.0, text="こんにちは。", logprob=-0.2, no_speech=0, compression=1)])
+            self.heard.set()
         if self.gate:
             self.gate.wait(10); progress(0.6)
         if task == "translate":
@@ -234,3 +237,31 @@ def test_the_port_skips_ones_that_are_busy():
         assert server.free_port("127.0.0.1", start=busy, tries=3) != busy
     finally:
         s.close()
+
+
+def test_lines_can_be_read_while_the_episode_is_still_being_made(env, video, monkeypatch):
+    c, eng, _ = env
+    eng.gate = threading.Event()
+    jid = start(c, video, mode="ja")
+    assert eng.heard.wait(10)
+    for _ in range(100):
+        j = c.get(f"/api/jobs/{jid}").json()
+        if j["cues"]:
+            break
+        time.sleep(0.05)
+    assert j["status"] == "running" and [x["ja"] for x in j["cues"]] == ["こんにちは。"] and j["rev"] >= 1
+    eng.gate.set()
+    done = wait(c, jid)
+    assert len(done["cues"]) == 2 and done["rev"] > j["rev"]
+
+
+def test_english_arrives_batch_by_batch_while_translating(env, video):
+    c, eng, ai = env
+    seen = []
+    orig = jobs._publish
+    jobs._publish = lambda jid, cu: (seen.append([x["en"] for x in cu]), orig(jid, cu))[1]
+    try:
+        wait(c, start(c, video, mode="both", translator="ai"))
+    finally:
+        jobs._publish = orig
+    assert seen[-1] == ["EN(こんにちは。)", "EN(なに？)"] and ["", ""] in seen                  # first the Japanese alone, then the English

@@ -70,6 +70,18 @@ def cues(jid: str) -> list[dict]:
         return []
 
 
+def _publish(jid: str, cu: list[dict]) -> None:
+    """Show lines that are not final yet (the page reads them while the job runs). `rev` tells the page something changed."""
+    save_cues(jid, cu)
+    _bump(jid)
+
+
+def _bump(jid: str) -> None:
+    with _lock:
+        if jid in _jobs:
+            _jobs[jid]["rev"] = _jobs[jid].get("rev", 0) + 1
+
+
 def save_cues(jid: str, new: list[dict]) -> list[dict]:
     clean = []
     for c in new:
@@ -190,6 +202,20 @@ def _set(jid: str, **kw) -> None:
         _save(snap)
 
 
+def _live_listener(jid: str, mc: int, every: float = 1.5):
+    """A callback for the speech engine: now and then, tidy the lines heard so far and publish them."""
+    last = [0.0]
+
+    def on(segs: list[dict]) -> None:
+        now = time.monotonic()
+        if now - last[0] < every:
+            return
+        last[0] = now
+        cu = subs.shape([{"start": s["start"], "end": s["end"], "ja": s["text"], "en": "", "words": s.get("words")} for s in asr.clean(segs)], max_chars=mc)
+        _publish(jid, cu)
+    return on
+
+
 def _reporter(jid: str, stage: str):
     lo, hi = STAGES[stage]
     last = [0.0]
@@ -230,6 +256,7 @@ def _run(jid: str, what: str) -> None:
         if mode != "ja" and any(c.get("ja") for c in cu):
             cu = _translate(jid, cu, d, settings, opts, translator)
         save_cues(jid, cu)
+        _bump(jid)
         _set(jid, status="done", stage="done", progress=1.0, message="" if cu else "No speech was found in this file.")
     except Cancelled:
         _set(jid, status="cancelled", message="Stopped.")
@@ -251,9 +278,9 @@ def _listen(jid, src, d, settings, opts, mode, translator) -> list[dict]:
     if mode == "en" and translator == "offline":            # Whisper's English alone: one pass, English only
         segs = asr.clean(asr.engine().transcribe(wav, "translate", report, settings))
         return subs.shape([{"start": s["start"], "end": s["end"], "ja": "", "en": s["text"]} for s in segs], max_chars=10 ** 6)
-    segs = asr.clean(asr.engine().transcribe(wav, "transcribe", report, settings))
     mc = int(opts.get("max_chars") or settings["max_chars"])
-    return subs.shape([{"start": s["start"], "end": s["end"], "ja": s["text"], "en": ""} for s in segs], max_chars=mc)
+    segs = asr.clean(asr.engine().transcribe(wav, "transcribe", report, settings, on_segments=_live_listener(jid, mc)))
+    return subs.shape([{"start": s["start"], "end": s["end"], "ja": s["text"], "en": "", "words": s.get("words")} for s in segs], max_chars=mc)
 
 
 def _translate(jid, cu, d, settings, opts, translator) -> list[dict]:
@@ -261,7 +288,8 @@ def _translate(jid, cu, d, settings, opts, translator) -> list[dict]:
     if translator == "ai":
         _set(jid, stage="translate", message="Translating")
         o = {"glossary": translate.parse_glossary(opts.get("glossary", "")), "notes": opts.get("notes", ""), "keep_honorifics": opts.get("keep_honorifics", True)}
-        return translate.translate_ai(cu, settings, o, report)
+        _publish(jid, cu)
+        return translate.translate_ai(cu, settings, o, report, on_batch=lambda c: _publish(jid, c))
     _set(jid, stage="translate", message="Listening again for Whisper's English")
     wav = d / "audio.wav"
     if not wav.exists():

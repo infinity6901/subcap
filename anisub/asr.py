@@ -75,7 +75,9 @@ class Engine:
         self._key = (model, dev)
         return self._model
 
-    def transcribe(self, audio: Path, task: str = "transcribe", progress=lambda f, msg="": None, settings: dict | None = None) -> list[dict]:
+    def transcribe(self, audio: Path, task: str = "transcribe", progress=lambda f, msg="": None, settings: dict | None = None,
+                   on_segments=None) -> list[dict]:
+        """on_segments(list so far) is called after each line is heard, so the page can show them as they come."""
         settings = settings or config.load()
         with self._lock:
             model = self._load(settings, progress, task)
@@ -83,15 +85,40 @@ class Engine:
                 read_wav(Path(audio)), language="ja", task=task, beam_size=5, vad_filter=True,
                 vad_parameters={"min_silence_duration_ms": 500, "speech_pad_ms": 200},
                 condition_on_previous_text=False,         # stops one bad line from repeating for the whole episode
-                word_timestamps=False, temperature=(0.0, 0.2, 0.4))
+                word_timestamps=True, hallucination_silence_threshold=2.0,
+                temperature=(0.0, 0.2, 0.4))
             total = max(float(getattr(info, "duration", 0) or 0), 1.0)
             out = []
             for s in segments:
                 out.append({"start": float(s.start), "end": float(s.end), "text": s.text.strip(),
                             "logprob": getattr(s, "avg_logprob", 0.0), "no_speech": getattr(s, "no_speech_prob", 0.0),
-                            "compression": getattr(s, "compression_ratio", 1.0)})
+                            "compression": getattr(s, "compression_ratio", 1.0),
+                            "words": [(float(w.start), float(w.end), w.word) for w in (getattr(s, "words", None) or [])]})
                 progress(min(0.99, float(s.end) / total), "")
+                if on_segments:
+                    on_segments(out)
             return out
+
+
+def tighten(seg: dict, max_word: float = 1.2, base: float = 1.0, per_char: float = 0.4) -> dict:
+    """Whisper's line boundaries are loose: a line often starts a little early and runs on over the silence, music or the
+    next sound effect (a 8-character line shown for 10 seconds is typical). The times of the first and last WORD are
+    much better. Words stretched over silence are shortened, and a line is never longer than people can speak its text."""
+    seg = dict(seg)
+    if "start" not in seg or "end" not in seg:
+        return seg
+    words = [list(w) for w in seg.get("words") or [] if w[1] >= w[0]]
+    for w in words:                                    # one word held for seconds is Whisper filling a gap
+        if w[1] - w[0] > max_word:
+            w[1] = w[0] + max(0.25, 0.2 * len(w[2].strip()))
+    if words:
+        if words[-1][1] > words[0][0]:
+            seg["start"], seg["end"] = words[0][0], words[-1][1]
+    chars = len((seg.get("text") or "").strip())
+    if seg["end"] - seg["start"] > base + per_char * chars:
+        seg["end"] = seg["start"] + base + per_char * chars
+    seg["words"] = [tuple(w) for w in words]
+    return seg
 
 
 def clean(segments: list[dict]) -> list[dict]:
@@ -115,7 +142,7 @@ def clean(segments: list[dict]) -> list[dict]:
                 continue
         else:
             run = 0
-        out.append({**s, "text": text})
+        out.append(tighten({**s, "text": text}))
     return out
 
 

@@ -73,3 +73,12 @@ def test_align_puts_each_translated_segment_on_the_cue_it_overlaps_most():
     out = subs.align_by_time(cues, segs)
     assert [c["en"] for c in out] == ["One", "Two and more", "Hm"]       # "Hm" fell in a silence: nearest cue by middle point
     assert out[0]["ja"] == "a"
+
+
+def test_a_split_line_is_cut_where_its_words_really_are():
+    c = {"start": 0, "end": 9, "ja": "今日はいい天気ですね。散歩に行きましょう", "en": "",
+         "words": [(1, 2, "今日は"), (2, 3, "いい"), (3, 4, "天気です"), (4, 4.5, "ね。"), (6, 7, "散歩に"), (7, 8, "行きましょう")]}
+    out = subs.shape([c], max_chars=14)
+    assert [(x["ja"], x["start"], x["end"]) for x in out] == [("今日はいい天気ですね。", 1, 4.5), ("散歩に行きましょう", 6, 8)]
+    c["words"] = [(1, 2, "ちがう")]                                         # words that do not spell the text: back to dividing by length
+    assert subs.shape([c], max_chars=14)[0]["start"] == 0
