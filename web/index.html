@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AniSub</title>
+<style>
+:root{--bg:#f6f5f2;--panel:#fff;--ink:#1d1c1a;--mute:#6b6862;--line:#e2dfd8;--accent:#d8453b;--accent-ink:#fff;--ok:#2f8a4b;--warn:#b7791f;--bad:#c0392b;--soft:#efece6;--hl:#fff3d6}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#151413;--panel:#1f1d1b;--ink:#efece6;--mute:#9a958c;--line:#33302c;--accent:#ee5a4f;--soft:#2a2724;--hl:#3b3320}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,"Segoe UI","Hiragino Sans","Yu Gothic",sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5}
+h1{font-size:20px;margin:0;letter-spacing:.2px}h1 b{color:var(--accent)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.chip{font-size:12px;padding:3px 9px;border-radius:99px;background:var(--soft);color:var(--mute)}
+.chip.bad{background:var(--bad);color:#fff}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:7px 13px;border-radius:8px;cursor:pointer}
+button:hover{border-color:var(--mute)}button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+button:disabled{opacity:.5;cursor:default}button.small{padding:3px 8px;font-size:13px}
+main{max-width:1280px;margin:0 auto;padding:20px 16px 60px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+h2{font-size:15px;margin:0 0 12px;text-transform:uppercase;letter-spacing:.08em;color:var(--mute);font-weight:600}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media (max-width:760px){.grid{grid-template-columns:1fr}}
+label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
+input[type=text],input[type=password],input[type=number],select,textarea{width:100%;font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+textarea{min-height:70px;resize:vertical}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg label{flex:1;margin:0;padding:8px 6px;text-align:center;cursor:pointer;color:var(--ink);font-size:14px;background:var(--bg)}
+.seg input{display:none}.seg input:checked+span{font-weight:700}.seg label:has(input:checked){background:var(--accent);color:var(--accent-ink)}
+.drop{border:2px dashed var(--line);border-radius:10px;padding:22px;text-align:center;color:var(--mute);cursor:pointer}
+.drop.over{border-color:var(--accent);color:var(--ink)}.drop b{color:var(--ink)}
+.hint{font-size:12.5px;color:var(--mute);margin-top:4px}
+.job{display:flex;align-items:center;gap:12px;padding:10px 4px;border-top:1px solid var(--line);cursor:pointer}
+.job:first-of-type{border-top:0}.job:hover{background:var(--soft)}
+.job .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{width:140px;height:6px;background:var(--soft);border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
+.st{font-size:12px;min-width:84px;text-align:right}.st.done{color:var(--ok)}.st.error{color:var(--bad)}.st.cancelled{color:var(--warn)}
+.msg{font-size:12.5px;color:var(--mute)}.err{color:var(--bad)}
+#editor{display:none}#editor.on{display:block}
+.ed{display:grid;grid-template-columns:minmax(320px,5fr) 7fr;gap:16px;align-items:start}@media (max-width:900px){.ed{grid-template-columns:1fr}}
+.player{position:sticky;top:70px}video{width:100%;background:#000;border-radius:10px;max-height:56vh}
+.over-sub{margin-top:8px;min-height:64px;padding:8px 10px;border-radius:8px;background:#000;color:#fff;text-align:center}
+.over-sub .en{font-size:17px;font-weight:600}.over-sub .ja{font-size:13px;color:#ffe28a}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}.tools select,.tools input{width:auto}
+.cues{max-height:68vh;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.cue{display:grid;grid-template-columns:70px 70px 1fr 1fr auto;gap:6px;padding:6px;border-bottom:1px solid var(--line);align-items:start}
+.cue.active{background:var(--hl)}.cue input[type=number]{padding:5px;font-size:13px}.cue textarea{min-height:40px;padding:5px 7px;font-size:14px}
+.cue .x{display:flex;flex-direction:column;gap:3px}
+@media (max-width:900px){.cue{grid-template-columns:1fr 1fr}.cue textarea{grid-column:1/-1}}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);max-width:520px;width:calc(100% - 24px);padding:20px}
+dialog::backdrop{background:#0007}
+.row{display:flex;gap:10px}.row>*{flex:1}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:9px;display:none;z-index:20;max-width:90vw}
+</style>
+</head>
+<body>
+<header>
+  <h1>Ani<b>Sub</b></h1>
+  <div class="chips" id="chips"></div>
+  <button id="settingsBtn">Settings</button>
+</header>
+<main>
+  <section class="card" id="newCard">
+    <h2>New episode</h2>
+    <div class="grid">
+      <div>
+        <div class="drop" id="drop"><b>Drop a video here</b> or click to choose<div class="hint" id="picked">.mkv .mp4 .avi .webm and audio files</div></div>
+        <input type="file" id="file" hidden>
+        <label for="path">…or the path of a file on this computer (nothing is copied)</label>
+        <input type="text" id="path" placeholder="C:\Anime\Show\episode01.mkv">
+        <label>Audio track</label>
+        <input type="number" id="track" placeholder="automatic: the Japanese one" min="0">
+      </div>
+      <div>
+        <label>Subtitles to make</label>
+        <div class="seg" id="mode">
+          <label><input type="radio" name="mode" value="ja"><span>Japanese</span></label>
+          <label><input type="radio" name="mode" value="en"><span>English</span></label>
+          <label><input type="radio" name="mode" value="both" checked><span>Both</span></label>
+        </div>
+        <label>English comes from</label>
+        <div class="seg" id="translator">
+          <label><input type="radio" name="translator" value="ai" checked><span>AI (best)</span></label>
+          <label><input type="radio" name="translator" value="offline"><span>Offline (free)</span></label>
+        </div>
+        <div class="hint" id="trHint"></div>
+        <details style="margin-top:10px"><summary class="hint" style="cursor:pointer">Names and notes (helps the AI)</summary>
+          <label>Glossary, one per line: <code>日本語 = English</code></label>
+          <textarea id="glossary" placeholder="田中 = Tanaka&#10;魔王 = Demon King"></textarea>
+          <label>About this episode (who's who, setting)</label>
+          <textarea id="notes" placeholder="High-school comedy. Yuki is the shy class president."></textarea>
+        </details>
+      </div>
+    </div>
+    <div style="margin-top:14px;display:flex;gap:10px;align-items:center"><button class="primary" id="start">Make subtitles</button><span class="msg" id="startMsg"></span></div>
+  </section>
+
+  <section class="card"><h2>Episodes</h2><div id="jobs"><div class="msg">Nothing yet.</div></div></section>
+
+  <section class="card" id="editor">
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><h2 style="margin:0" id="edTitle">Editor</h2><span class="msg" id="edMsg"></span><button class="small" id="closeEd" style="margin-left:auto">Close</button></div>
+    <div class="ed">
+      <div class="player">
+        <video id="vid" controls preload="metadata"></video>
+        <div class="over-sub"><div class="en" id="oEn"></div><div class="ja" id="oJa"></div></div>
+        <div class="tools">
+          <span class="msg">Download</span>
+          <select id="dlMode"><option value="both">Japanese + English</option><option value="en">English</option><option value="ja">Japanese</option></select>
+          <select id="dlFirst" title="Which language is on top"><option value="en">English on top</option><option value="ja">Japanese on top</option></select>
+          <button class="small" data-fmt="srt">.srt</button><button class="small" data-fmt="ass">.ass</button><button class="small" data-fmt="vtt">.vtt</button>
+        </div>
+        <div class="tools">
+          <span class="msg">New video</span>
+          <button class="small" id="expSoft" title="Subtitles as tracks you can switch on and off. Fast.">Subtitles as tracks (.mkv)</button>
+          <button class="small" id="expBurn" title="Subtitles drawn on the picture. Slow.">Burn into picture</button>
+        </div>
+        <details><summary class="hint" style="cursor:pointer">Translate again</summary>
+          <div class="row"><div><label>Mode</label><select id="rtMode"><option value="both">Both</option><option value="en">English</option><option value="ja">Japanese</option></select></div>
+          <div><label>English from</label><select id="rtTr"><option value="ai">AI</option><option value="offline">Offline</option></select></div></div>
+          <label>Glossary</label><textarea id="rtGloss"></textarea>
+          <div style="margin-top:8px"><button class="small" id="rtGo">Translate again</button></div>
+        </details>
+      </div>
+      <div>
+        <div class="tools"><button class="primary small" id="save">Save changes</button>
+          <span class="msg">Shift all by</span><input type="number" id="shift" step="0.1" value="0" style="width:80px"><span class="msg">s</span><button class="small" id="shiftGo">Apply</button>
+          <span class="msg" id="count"></span></div>
+        <div class="cues" id="cues"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <h2>Settings</h2>
+  <label>AI service (translates Japanese to English)</label>
+  <select id="sProv"><option value="gemini">Google Gemini (free tier available)</option><option value="openai">OpenAI</option><option value="openrouter">OpenRouter</option><option value="custom">Other (OpenAI-compatible address)</option></select>
+  <label>Key</label><input type="password" id="sKey" autocomplete="off" placeholder="paste a key; leave empty to keep the saved one">
+  <div class="row"><div><label>Address</label><input type="text" id="sBase"></div><div><label>Model</label><input type="text" id="sAi"></div></div>
+  <label>Speech model (what listens to the episode)</label><select id="sAsr"></select>
+  <div class="row"><div><label>Run on</label><select id="sDev"><option value="auto">Automatic</option><option value="cuda">Video card</option><option value="cpu">Processor</option></select></div>
+  <div><label>Longest Japanese line (characters)</label><input type="number" id="sMax" min="10" max="80"></div></div>
+  <label><input type="checkbox" id="sHon"> Keep -san, -kun, -senpai in the English</label>
+  <div class="hint">The key is kept in a file on this computer only. The first run of a speech model downloads it.</div>
+  <div style="margin-top:14px;display:flex;gap:8px;justify-content:flex-end"><button id="sCancel">Close</button><button class="primary" id="sSave">Save</button></div>
+</dialog>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+let ST = null, jobId = null, cues = [], dirty = false, pollT = null;
+const toast = (m, bad) => { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; t.style.background = bad ? 'var(--bad)' : ''; t.style.color = bad ? '#fff' : ''; clearTimeout(t._t); t._t = setTimeout(() => t.style.display = 'none', 4200); };
+async function api(url, opt) {
+  const r = await fetch(url, opt);
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch (e) {} throw new Error(m); }
+  return r;
+}
+const j = async (url, opt) => (await api(url, opt)).json();
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt = t => { t = Math.max(0, t); const m = Math.floor(t / 60), s = (t % 60).toFixed(1); return m + ':' + (s < 10 ? '0' : '') + s; };
+
+async function status() {
+  ST = await j('/api/status');
+  const c = [];
+  c.push(`<span class="chip ${ST.ffmpeg ? '' : 'bad'}">${ST.ffmpeg ? 'ffmpeg ready' : 'ffmpeg missing'}</span>`);
+  c.push(`<span class="chip">${ST.device === 'cuda' ? 'video card' : 'processor'}</span>`);
+  c.push(`<span class="chip" title="speech model">${esc(ST.model.split('/').pop())}</span>`);
+  c.push(`<span class="chip ${ST.settings.has_key ? '' : 'bad'}">${ST.settings.has_key ? 'AI key set' : 'no AI key'}</span>`);
+  $('#chips').innerHTML = c.join('');
+  hint();
+}
+function hint() {
+  const off = document.querySelector('input[name=translator]:checked').value === 'offline';
+  const mode = document.querySelector('input[name=mode]:checked').value;
+  $('#trHint').textContent = mode === 'ja' ? 'Japanese only: no translation needed.' :
+    off ? "Whisper's own English: free and private, rougher on slang and tone. Needs more time on a weak card." :
+          (ST && ST.settings.has_key ? 'Natural English that keeps names and tone steady.' : 'Needs an AI key: open Settings. Or pick Offline.');
+}
+document.querySelectorAll('input[name=translator],input[name=mode]').forEach(e => e.onchange = hint);
+
+// ---- new episode
+let picked = null;
+const drop = $('#drop');
+drop.onclick = () => $('#file').click();
+$('#file').onchange = e => pick(e.target.files[0]);
+['dragover', 'dragenter'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => pick(e.dataTransfer.files[0]));
+function pick(f) { picked = f || null; $('#picked').textContent = f ? f.name + ' (' + (f.size / 1048576).toFixed(0) + ' MB)' : '.mkv .mp4 .avi .webm and audio files'; }
+$('#start').onclick = async () => {
+  const fd = new FormData();
+  if (picked) fd.append('file', picked); else fd.append('path', $('#path').value);
+  fd.append('mode', document.querySelector('input[name=mode]:checked').value);
+  fd.append('translator', document.querySelector('input[name=translator]:checked').value);
+  fd.append('glossary', $('#glossary').value); fd.append('notes', $('#notes').value); fd.append('track', $('#track').value);
+  fd.append('keep_honorifics', ST.settings.keep_honorifics ? '1' : '0');
+  $('#start').disabled = true; $('#startMsg').textContent = picked ? 'Sending the file…' : '';
+  try { const job = await j('/api/jobs', { method: 'POST', body: fd }); picked = null; pick(null); $('#path').value = ''; await refresh(); toast('Started: ' + job.name); }
+  catch (e) { $('#startMsg').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
+  $('#start').disabled = false; if (!$('#startMsg').querySelector('.err')) $('#startMsg').textContent = '';
+};
+
+// ---- jobs
+async function refresh() {
+  const list = await j('/api/jobs');
+  $('#jobs').innerHTML = list.length ? list.map(x => `<div class="job" data-id="${x.id}">
+    <div class="name"><b>${esc(x.name)}</b><div class="msg ${x.status === 'error' ? 'err' : ''}">${esc(x.message || (x.status === 'running' ? x.stage : ''))}</div></div>
+    ${x.status === 'running' || x.status === 'queued' ? `<div class="bar"><i style="width:${Math.round(x.progress * 100)}%"></i></div>` : ''}
+    <div class="st ${x.status}">${x.status === 'running' ? Math.round(x.progress * 100) + '%' : x.status}</div>
+    ${x.status === 'running' || x.status === 'queued' ? `<button class="small" data-cancel="${x.id}">Stop</button>` : `<button class="small" data-del="${x.id}">Remove</button>`}
+  </div>`).join('') : '<div class="msg">Nothing yet.</div>';
+  const busy = list.some(x => x.status === 'running' || x.status === 'queued');
+  clearTimeout(pollT); pollT = setTimeout(refresh, busy ? 1200 : 5000);
+  if (jobId) { const cur = list.find(x => x.id === jobId); if (cur && cur._seen !== cur.status) syncEditorStatus(cur); }
+}
+$('#jobs').onclick = async e => {
+  const c = e.target.closest('[data-cancel]'), d = e.target.closest('[data-del]');
+  if (c) { await j('/api/jobs/' + c.dataset.cancel + '/cancel', { method: 'POST' }); return refresh(); }
+  if (d) { if (confirm('Remove this episode from AniSub? Your original video file is not touched.')) { await j('/api/jobs/' + d.dataset.del, { method: 'DELETE' }); if (jobId === d.dataset.del) closeEd(); refresh(); } return; }
+  const row = e.target.closest('.job'); if (row) openEd(row.dataset.id);
+};
+
+// ---- editor
+let lastStatus = '';
+async function openEd(id) {
+  const job = await j('/api/jobs/' + id);
+  jobId = id; cues = job.cues; dirty = false; lastStatus = job.status;
+  $('#editor').classList.add('on'); $('#edTitle').textContent = job.name;
+  $('#dlMode').value = job.mode; $('#rtMode').value = job.mode; $('#rtTr').value = job.translator; $('#rtGloss').value = (job.options.glossary || '');
+  $('#vid').src = '/api/jobs/' + id + '/video';
+  $('#edMsg').textContent = job.status === 'done' ? '' : (job.message || job.status);
+  drawCues(); $('#editor').scrollIntoView({ behavior: 'smooth' });
+}
+function syncEditorStatus(cur) { if (cur.status !== lastStatus && cur.status === 'done') { lastStatus = cur.status; openEd(cur.id); } else lastStatus = cur.status; }
+function closeEd() { if (dirty && !confirm('You have unsaved changes. Close anyway?')) return; jobId = null; $('#editor').classList.remove('on'); $('#vid').removeAttribute('src'); }
+$('#closeEd').onclick = closeEd;
+function drawCues() {
+  $('#count').textContent = cues.length + ' lines';
+  $('#cues').innerHTML = cues.map((c, i) => `<div class="cue" data-i="${i}">
+    <input type="number" step="0.05" value="${c.start}" data-f="start"><input type="number" step="0.05" value="${c.end}" data-f="end">
+    <textarea data-f="ja" placeholder="Japanese">${esc(c.ja)}</textarea><textarea data-f="en" placeholder="English">${esc(c.en)}</textarea>
+    <div class="x"><button class="small" data-act="seek" title="Play from here">▶</button><button class="small" data-act="add" title="Add a line after">＋</button><button class="small" data-act="del" title="Delete">✕</button></div></div>`).join('');
+}
+$('#cues').addEventListener('input', e => { const r = e.target.closest('.cue'); if (!r) return; const f = e.target.dataset.f; cues[+r.dataset.i][f] = (f === 'start' || f === 'end') ? parseFloat(e.target.value) || 0 : e.target.value; dirty = true; });
+$('#cues').addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return; const i = +b.closest('.cue').dataset.i;
+  if (b.dataset.act === 'seek') { $('#vid').currentTime = cues[i].start; $('#vid').play(); }
+  if (b.dataset.act === 'del') { cues.splice(i, 1); dirty = true; drawCues(); }
+  if (b.dataset.act === 'add') { const p = cues[i]; cues.splice(i + 1, 0, { start: p.end, end: p.end + 1.5, ja: '', en: '' }); dirty = true; drawCues(); }
+});
+$('#vid').ontimeupdate = () => {
+  const t = $('#vid').currentTime; const k = cues.findIndex(c => t >= c.start && t < c.end);
+  const c = cues[k]; const mode = $('#dlMode').value, first = $('#dlFirst').value;
+  const en = c ? (c.en || (mode !== 'ja' ? c.ja : '')) : '', ja = c ? c.ja : '';
+  $('#oEn').textContent = mode === 'ja' ? ja : en; $('#oJa').textContent = mode === 'both' && c && c.en ? ja : '';
+  document.querySelectorAll('.cue.active').forEach(x => x.classList.remove('active'));
+  if (k >= 0) { const r = document.querySelector(`.cue[data-i="${k}"]`); if (r) { r.classList.add('active'); const box = $('#cues'); if (!box.matches(':hover')) box.scrollTop = r.offsetTop - box.clientHeight / 3; } }
+};
+$('#save').onclick = async () => { try { cues = await j('/api/jobs/' + jobId + '/cues', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cues) }); dirty = false; drawCues(); toast('Saved'); } catch (e) { toast(e.message, 1); } };
+$('#shiftGo').onclick = () => { const d = parseFloat($('#shift').value) || 0; cues.forEach(c => { c.start = Math.max(0, +(c.start + d).toFixed(3)); c.end = Math.max(0.05, +(c.end + d).toFixed(3)); }); dirty = true; drawCues(); $('#shift').value = 0; };
+document.querySelectorAll('[data-fmt]').forEach(b => b.onclick = async () => {
+  if (dirty) await $('#save').onclick();
+  location.href = `/api/jobs/${jobId}/download?fmt=${b.dataset.fmt}&mode=${$('#dlMode').value}&first=${$('#dlFirst').value}`;
+});
+async function exportVideo(how) {
+  if (dirty) await $('#save').onclick();
+  $('#edMsg').textContent = how === 'burn' ? 'Drawing the subtitles onto the picture… this takes a while' : 'Putting the subtitles into a new file…';
+  try {
+    const r = await api(`/api/jobs/${jobId}/export-video`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ how, mode: $('#dlMode').value }) });
+    const blob = await r.blob(), a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = (r.headers.get('content-disposition') || '').match(/filename="?([^";]+)/)?.[1] || 'subbed.mkv'; a.click(); $('#edMsg').textContent = '';
+  } catch (e) { $('#edMsg').textContent = ''; toast(e.message, 1); }
+}
+$('#expSoft').onclick = () => exportVideo('soft'); $('#expBurn').onclick = () => exportVideo('burn');
+$('#rtGo').onclick = async () => {
+  try { await j(`/api/jobs/${jobId}/retranslate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: $('#rtMode').value, translator: $('#rtTr').value, glossary: $('#rtGloss').value }) }); toast('Translating again…'); dirty = false; refresh(); }
+  catch (e) { toast(e.message, 1); }
+};
+$('#dlMode').onchange = () => $('#vid').ontimeupdate();
+
+// ---- settings
+$('#settingsBtn').onclick = async () => {
+  await status(); const s = ST.settings;
+  $('#sProv').value = s.provider; $('#sBase').value = s.base_url; $('#sAi').value = s.ai_model; $('#sKey').value = ''; $('#sKey').placeholder = s.has_key ? 'a key is saved; paste a new one to replace it' : 'paste a key';
+  $('#sAsr').innerHTML = Object.entries(ST.models).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join(''); $('#sAsr').value = s.asr_model;
+  $('#sDev').value = s.device; $('#sMax').value = s.max_chars; $('#sHon').checked = !!s.keep_honorifics; $('#dlg').showModal();
+};
+$('#sProv').onchange = () => { const p = ST.presets[$('#sProv').value]; if (p && $('#sProv').value !== 'custom') { $('#sBase').value = p.base_url; $('#sAi').value = p.ai_model; } };
+$('#sCancel').onclick = () => $('#dlg').close();
+$('#sSave').onclick = async () => {
+  try { await j('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: $('#sProv').value, api_key: $('#sKey').value, base_url: $('#sBase').value, ai_model: $('#sAi').value, asr_model: $('#sAsr').value, device: $('#sDev').value, max_chars: parseInt($('#sMax').value) || 28, keep_honorifics: $('#sHon').checked }) }); $('#dlg').close(); status(); toast('Saved'); }
+  catch (e) { toast(e.message, 1); }
+};
+status().then(refresh);
+</script>
+</body>
+</html>

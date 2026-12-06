@@ -1,0 +1,227 @@
+import json, os, subprocess, threading, time
+from pathlib import Path
+import pytest
+from fastapi.testclient import TestClient
+
+from anisub import asr, config, jobs, media, server, subs, translate
+from fakeai import FakeAI
+
+translate._FAST = True
+
+
+class FakeEngine:
+    """Stands in for the speech model: returns fixed lines, and remembers what it was asked."""
+    def __init__(self):
+        self.calls, self.gate = [], None
+    def transcribe(self, audio, task="transcribe", progress=lambda f, m="": None, settings=None):
+        assert Path(audio).exists()
+        self.calls.append(task)
+        progress(0.5)
+        if self.gate:
+            self.gate.wait(10); progress(0.6)
+        if task == "translate":
+            return [dict(start=1.0, end=3.0, text="Hello there.", logprob=-0.2, no_speech=0, compression=1),
+                    dict(start=4.0, end=6.0, text="What?", logprob=-0.2, no_speech=0, compression=1)]
+        return [dict(start=1.0, end=3.0, text="こんにちは。", logprob=-0.2, no_speech=0, compression=1),
+                dict(start=4.0, end=6.0, text="なに？", logprob=-0.2, no_speech=0, compression=1),
+                dict(start=7.0, end=7.2, text="ご視聴ありがとうございました", logprob=-1.5, no_speech=0.2, compression=1)]
+
+
+@pytest.fixture(scope="module")
+def video(tmp_path_factory):
+    p = tmp_path_factory.mktemp("v") / "ep01.mkv"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=10:d=9", "-f", "lavfi", "-i", "sine=f=440:d=9",
+                    "-f", "lavfi", "-i", "sine=f=880:d=9", "-map", "0", "-map", "1", "-map", "2", "-c:v", "libx264", "-c:a", "aac",
+                    "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn", str(p)], check=True)
+    return p
+
+
+@pytest.fixture()
+def env():
+    eng, ai = FakeEngine(), FakeAI()
+    asr.set_engine(eng)
+    config.save({"provider": "custom", "base_url": ai.url, "ai_model": "m", "api_key": "secret-key"})
+    jobs.load_all()
+    c = TestClient(server.app)
+    yield c, eng, ai
+    asr.set_engine(None); ai.stop()
+    for j in jobs.listing():
+        jobs.delete(j["id"])
+
+
+def wait(c, jid, until=("done", "error", "cancelled"), t=20):
+    end = time.time() + t
+    while time.time() < end:
+        j = c.get(f"/api/jobs/{jid}").json()
+        if j["status"] in until:
+            return j
+        time.sleep(0.05)
+    raise AssertionError("job did not finish: " + json.dumps(j))
+
+
+def start(c, video, **kw):
+    r = c.post("/api/jobs", data={"path": str(video), **kw})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def test_status_and_settings_never_give_the_key_back(env):
+    c, _, _ = env
+    s = c.get("/api/status").json()
+    assert s["ffmpeg"] and s["settings"]["has_key"] and s["settings"]["api_key"] == ""
+    c.post("/api/settings", json={"max_chars": 20, "api_key": ""})                 # empty key means "unchanged"
+    assert config.load()["api_key"] == "secret-key" and config.load()["max_chars"] == 20
+    assert (os.stat(config.SETTINGS_FILE).st_mode & 0o077) == 0 or os.name == "nt"  # readable by its owner only
+    c.post("/api/settings", json={"max_chars": 28})
+
+
+def test_both_with_ai_makes_japanese_and_english_and_drops_made_up_lines(env, video):
+    c, eng, ai = env
+    j = wait(c, start(c, video, mode="both", translator="ai", glossary="田中 = Tanaka"))
+    assert j["status"] == "done" and eng.calls == ["transcribe"]
+    assert [(x["ja"], x["en"]) for x in j["cues"]] == [("こんにちは。", "EN(こんにちは。)"), ("なに？", "EN(なに？)")]   # the made-up sign-off is gone
+    assert "田中 = Tanaka" in ai.requests[0]["messages"][0]["content"]
+    srt = c.get(f"/api/jobs/{j['id']}/download?fmt=srt").text
+    assert srt.lstrip("﻿").startswith("1\n00:00:01,000 --> 00:00:03,000\nEN(こんにちは。)\nこんにちは。")
+    assert "Style: Second" in c.get(f"/api/jobs/{j['id']}/download?fmt=ass").text
+    r = c.get(f"/api/jobs/{j['id']}/download?fmt=srt&mode=ja")
+    assert "EN(" not in r.text and "ep01.ja.srt" in r.headers["content-disposition"]
+    assert c.get(f"/api/jobs/{j['id']}/download?fmt=vtt&mode=en").text.startswith("WEBVTT")
+
+
+def test_japanese_only_never_calls_the_ai(env, video):
+    c, eng, ai = env
+    j = wait(c, start(c, video, mode="ja"))
+    assert j["status"] == "done" and not ai.requests and all(x["en"] == "" for x in j["cues"])
+
+
+def test_offline_english_only_is_one_pass_with_whispers_translate_task(env, video):
+    c, eng, ai = env
+    config.save({"api_key": ""}); os.environ["ANISUB_API_KEY"] = ""
+    j = wait(c, start(c, video, mode="en", translator="offline"))
+    assert eng.calls == ["translate"] and not ai.requests
+    assert [(x["ja"], x["en"]) for x in j["cues"]] == [("", "Hello there."), ("", "What?")]
+
+
+def test_offline_both_listens_twice_and_lays_english_over_the_japanese_by_time(env, video):
+    c, eng, ai = env
+    j = wait(c, start(c, video, mode="both", translator="offline"))
+    assert eng.calls == ["transcribe", "translate"] and not ai.requests
+    assert [(x["ja"], x["en"]) for x in j["cues"]] == [("こんにちは。", "Hello there."), ("なに？", "What?")]
+
+
+def test_ai_mode_without_a_key_is_refused_up_front(env, video):
+    c, _, _ = env
+    config.save({"provider": "custom"}); (config.SETTINGS_FILE).write_text(json.dumps({**config.load(), "api_key": ""}))
+    r = c.post("/api/jobs", data={"path": str(video), "mode": "both", "translator": "ai"})
+    assert r.status_code == 400 and "key" in r.json()["detail"]
+    assert c.post("/api/jobs", data={"path": str(video), "mode": "ja"}).status_code == 200      # Japanese only needs none
+
+
+def test_a_bad_key_ends_the_job_with_the_services_reason(env, video):
+    c, _, ai = env
+    ai.script.append(lambda b: (401, {"error": "bad"}, {}))
+    j = wait(c, start(c, video, mode="en", translator="ai"))
+    assert j["status"] == "error" and "refused the key" in j["message"]
+
+
+def test_files_that_are_not_media_fail_clearly(env, tmp_path):
+    c, _, _ = env
+    bad = tmp_path / "x.mkv"; bad.write_text("not a video")
+    j = wait(c, start(c, bad, mode="ja"))
+    assert j["status"] == "error" and "could not be read" in j["message"]
+    assert c.post("/api/jobs", data={"path": str(tmp_path / "x.txt")}).status_code == 400
+    assert c.post("/api/jobs", data={"path": str(tmp_path / "missing.mkv")}).status_code == 400
+    assert c.post("/api/jobs", data={"mode": "ja"}).status_code == 400
+
+
+def test_upload_is_kept_with_its_job_and_removed_with_it(env, video):
+    c, _, _ = env
+    with video.open("rb") as f:
+        r = c.post("/api/jobs", files={"file": ("My Show - 01.mkv", f)}, data={"mode": "ja"})
+    jid = r.json()["id"]; j = wait(c, jid)
+    stored = Path(j["source"])
+    assert j["status"] == "done" and stored.is_file() and config.JOBS in stored.parents
+    assert c.get(f"/api/jobs/{jid}/video").status_code == 200
+    assert c.get(f"/api/jobs/{jid}/video", headers={"Range": "bytes=0-99"}).status_code == 206
+    c.delete(f"/api/jobs/{jid}")
+    assert not stored.exists() and c.get(f"/api/jobs/{jid}").status_code == 404
+    with video.open("rb") as f:
+        assert c.post("/api/jobs", files={"file": ("a.exe", f)}, data={"mode": "ja"}).status_code == 400
+
+
+def test_removing_a_job_started_from_a_path_never_touches_the_original(env, video):
+    c, _, _ = env
+    jid = start(c, video, mode="ja"); wait(c, jid)
+    c.delete(f"/api/jobs/{jid}")
+    assert video.is_file()
+
+
+def test_edits_are_saved_cleaned_and_kept_across_a_restart(env, video):
+    c, _, _ = env
+    jid = start(c, video, mode="ja"); wait(c, jid)
+    saved = c.put(f"/api/jobs/{jid}/cues", json=[{"start": 5, "end": 6, "ja": " 二 ", "en": "Two"}, {"start": 1, "end": 2, "ja": "一"}, {"start": 3, "end": 3, "ja": "bad"}, {"x": 1}]).json()
+    assert [(x["start"], x["ja"], x["en"]) for x in saved] == [(1.0, "一", ""), (5.0, "二", "Two")]
+    jobs.load_all()
+    assert c.get(f"/api/jobs/{jid}").json()["cues"] == saved
+    assert c.put(f"/api/jobs/{jid}/cues", json={"a": 1}).status_code == 400
+
+
+def test_translate_again_keeps_the_japanese_and_uses_the_new_glossary(env, video):
+    c, eng, ai = env
+    jid = start(c, video, mode="ja"); wait(c, jid)
+    assert eng.calls == ["transcribe"]
+    r = c.post(f"/api/jobs/{jid}/retranslate", json={"mode": "both", "translator": "ai", "glossary": "なに = What"})
+    assert r.status_code == 200
+    j = wait(c, jid)
+    assert j["status"] == "done" and eng.calls == ["transcribe"]                      # it did not listen again
+    assert [x["en"] for x in j["cues"]] == ["EN(こんにちは。)", "EN(なに？)"] and "なに = What" in ai.requests[0]["messages"][0]["content"]
+    assert j["mode"] == "both"
+
+
+def test_a_running_job_can_be_stopped_and_cannot_be_translated_again(env, video):
+    c, eng, _ = env
+    eng.gate = threading.Event()
+    jid = start(c, video, mode="ja")
+    for _ in range(100):
+        if c.get(f"/api/jobs/{jid}").json()["status"] == "running":
+            break
+        time.sleep(0.05)
+    assert c.post(f"/api/jobs/{jid}/retranslate", json={}).status_code == 409
+    assert c.post(f"/api/jobs/{jid}/cancel").json()["ok"]
+    eng.gate.set()
+    assert wait(c, jid)["status"] == "cancelled"
+
+
+def test_the_japanese_track_is_listened_to_by_default(env, video):
+    info = media.probe(video)
+    assert [a["lang"] for a in info["audio"]] == ["eng", "jpn"]
+    assert media.pick_audio(info) == info["audio"][1]["index"]
+    assert media.pick_audio(info, info["audio"][0]["index"]) == info["audio"][0]["index"]
+    assert media.pick_audio({"audio": [{"index": 3, "lang": "", "title": "", "channels": 2}]}) == 3 and media.pick_audio({"audio": []}) is None
+
+
+def test_soft_export_adds_labelled_subtitle_tracks_without_recoding(env, video):
+    c, _, _ = env
+    jid = start(c, video, mode="both"); wait(c, jid)
+    r = c.post(f"/api/jobs/{jid}/export-video", json={"how": "soft", "mode": "both"})
+    assert r.status_code == 200
+    out = Path(config.JOBS / jid / "export" / "ep01.subbed.mkv")
+    d = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(out)], capture_output=True, text=True).stdout)
+    subs_ = [s for s in d["streams"] if s["codec_type"] == "subtitle"]
+    assert [s["tags"]["language"] for s in subs_] == ["jpn", "eng"] and [s["codec_name"] for s in d["streams"] if s["codec_type"] == "video"] == ["h264"]
+
+
+def test_burn_in_makes_a_video_with_the_subtitles_drawn(env, video):
+    if b"libass" not in subprocess.run(["ffmpeg", "-version"], capture_output=True).stdout:
+        pytest.skip("this ffmpeg has no libass")
+    c, _, _ = env
+    jid = start(c, video, mode="both"); wait(c, jid)
+    r = c.post(f"/api/jobs/{jid}/export-video", json={"how": "burn", "mode": "en"})
+    assert r.status_code == 200 and len(r.content) > 1000
+
+
+def test_the_page_is_served(env):
+    c, _, _ = env
+    r = c.get("/")
+    assert r.status_code == 200 and "AniSub" in r.text

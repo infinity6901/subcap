@@ -1,0 +1,122 @@
+"""Speech to text with faster-whisper. The model is only loaded when the first episode needs it.
+
+The rest of the program talks to an "engine" with one method, so tests (and other recognisers) can stand in for it:
+    engine.transcribe(audio_path, task, progress) -> list of {"start", "end", "text", ...}
+"""
+import re, threading
+from pathlib import Path
+
+from . import config
+
+# Japanese-tuned and general models, by the name shown in the page. Sizes are for a video card (int8_float16).
+MODEL_CHOICES = {
+    "auto": "Automatic (large on a video card, small on the processor)",
+    "kotoba-tech/kotoba-whisper-v2.0-faster": "Kotoba Whisper v2 (made for Japanese, ~1.5 GB)",
+    "deepdml/faster-whisper-large-v3-turbo-ct2": "Large v3 turbo (accurate, ~1.6 GB)",
+    "large-v3": "Large v3 (most accurate, ~3 GB, needs a 6 GB+ card)",
+    "medium": "Medium (~1.5 GB)",
+    "small": "Small (fast, ~0.5 GB)",
+}
+
+# Phrases Whisper makes up over silence or music; they are only dropped when the model was also unsure.
+_PHANTOM = re.compile(r"^(ご視聴ありがとうございました|ご視聴ありがとうございます|チャンネル登録(よろしく|お願い)(お願い)?します?|おやすみなさい|字幕[:：].*|ありがとうございました)[。！!\s]*$")
+
+
+class Engine:
+    def __init__(self):
+        self._model = None
+        self._key = None
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def pick(settings: dict, task: str = "transcribe") -> tuple[str, str, str]:
+        """(model, device, compute type) from the settings and what this computer has. The turbo and Kotoba models were
+        not trained to translate, so for Whisper's own English they give way to one that was."""
+        dev = settings.get("device", "auto")
+        if dev == "auto":
+            try:
+                import ctranslate2
+                dev = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
+            except Exception:
+                dev = "cpu"
+        model = settings.get("asr_model", "auto")
+        if model == "auto":
+            model = "deepdml/faster-whisper-large-v3-turbo-ct2" if dev == "cuda" else "small"
+        if task == "translate" and (model == "auto" or "turbo" in model or "kotoba" in model):
+            model = "medium" if dev == "cuda" else "small"
+        return model, dev, ("int8_float16" if dev == "cuda" else "int8")
+
+    def _load(self, settings: dict, progress, task: str = "transcribe"):
+        model, dev, compute = self.pick(settings, task)
+        if self._key == (model, dev):
+            return self._model
+        from faster_whisper import WhisperModel          # imported late: the page works without it installed
+        progress(0.0, f"Loading the speech model ({model}) — the first time it is downloaded")
+        config.MODELS.mkdir(parents=True, exist_ok=True)
+        try:
+            self._model = WhisperModel(model, device=dev, compute_type=compute, download_root=str(config.MODELS))
+        except Exception:
+            if dev != "cuda":
+                raise
+            progress(0.0, "The video card could not be used; trying the processor")
+            model, dev = ("small" if settings.get("asr_model", "auto") == "auto" else model), "cpu"
+            self._model = WhisperModel(model, device="cpu", compute_type="int8", download_root=str(config.MODELS))
+        self._key = (model, dev)
+        return self._model
+
+    def transcribe(self, audio: Path, task: str = "transcribe", progress=lambda f, msg="": None, settings: dict | None = None) -> list[dict]:
+        settings = settings or config.load()
+        with self._lock:
+            model = self._load(settings, progress, task)
+            segments, info = model.transcribe(
+                str(audio), language="ja", task=task, beam_size=5, vad_filter=True,
+                vad_parameters={"min_silence_duration_ms": 500, "speech_pad_ms": 200},
+                condition_on_previous_text=False,         # stops one bad line from repeating for the whole episode
+                word_timestamps=False, temperature=(0.0, 0.2, 0.4))
+            total = max(float(getattr(info, "duration", 0) or 0), 1.0)
+            out = []
+            for s in segments:
+                out.append({"start": float(s.start), "end": float(s.end), "text": s.text.strip(),
+                            "logprob": getattr(s, "avg_logprob", 0.0), "no_speech": getattr(s, "no_speech_prob", 0.0),
+                            "compression": getattr(s, "compression_ratio", 1.0)})
+                progress(min(0.99, float(s.end) / total), "")
+            return out
+
+
+def clean(segments: list[dict]) -> list[dict]:
+    """Drop what Whisper invents: lines it was unsure about that are made-up sign-offs, loops of the same line,
+    and text that is mostly repeated characters."""
+    out, run = [], 0
+    for s in segments:
+        text = (s.get("text") or "").strip()
+        if not text:
+            continue
+        unsure = s.get("logprob", 0.0) < -0.9 or s.get("no_speech", 0.0) > 0.6
+        if unsure and _PHANTOM.match(text):
+            continue
+        if s.get("compression", 1.0) > 2.4 and unsure:
+            continue
+        if re.fullmatch(r"(.)\1{7,}", text):
+            continue
+        if out and text == out[-1]["text"]:
+            run += 1
+            if run >= 2:                                   # the same line a third time in a row is a loop
+                continue
+        else:
+            run = 0
+        out.append({**s, "text": text})
+    return out
+
+
+_engine = Engine()
+_current = _engine
+
+
+def engine():
+    return _current
+
+
+def set_engine(e):
+    """Tests put a stand-in here; None puts the real one back."""
+    global _current
+    _current = e or _engine

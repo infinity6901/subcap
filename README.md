@@ -1,0 +1,57 @@
+# AniSub
+
+Subtitles for Japanese anime (or anything spoken in Japanese), made on your own computer.
+Drop in an episode, pick what you want, and get an `.srt`, `.ass` or `.vtt` file, or a new video with the subtitles in it.
+
+**You choose the output:** Japanese only, English only, or both together (English on top, Japanese under it, or the other way round).
+**You choose where the English comes from:** an AI service you have a key for (best quality), or Whisper's own offline English (free, private, rougher).
+
+## Run it
+
+You need Python 3.10+ and [ffmpeg](https://ffmpeg.org/download.html) (`ffmpeg` and `ffprobe` must run from a terminal).
+
+- Windows: double-click `run-windows.bat`
+- Linux / macOS: `./run.sh`
+
+Your browser opens at <http://127.0.0.1:8765>. The first episode downloads the speech model (about 0.5–3 GB, depending on the model).
+
+**NVIDIA video card (much faster):** also run `pip install -r requirements-gpu.txt` inside `.venv`. Without it AniSub uses the processor and picks a small model.
+On a 4 GB card the default (Large v3 turbo, ~1.6 GB) fits; the full Large v3 needs 6 GB or more.
+
+## How it works
+
+1. **Listen.** ffmpeg takes the Japanese audio track out (the one tagged Japanese when a file has several), and [faster-whisper](https://github.com/SYSTRAN/faster-whisper) turns it into text with times. Voice-activity detection skips music and silence, and lines Whisper tends to invent over silence ("thanks for watching") are dropped when it was unsure.
+2. **Shape.** Long lines are cut at punctuation and their time split in proportion; very short ones stay on screen long enough to read; nothing overlaps.
+3. **Translate** (unless you chose Japanese only):
+   - *AI*: any service that speaks the OpenAI chat format: Google Gemini (has a free tier), OpenAI, OpenRouter, or a local server. Lines go in batches of 30 with the lines just before them, your **glossary** (`田中 = Tanaka`) and notes about the episode, so names stay consistent and the tone carries on. Rate limits are waited out; a line the AI skips is asked for again.
+   - *Offline*: Whisper's built-in "translate to English" pass, laid over the Japanese lines by time. English only (no Japanese) is a single pass. Needs a Whisper model trained to translate, so the turbo and Kotoba models are swapped for Medium (or Small on the processor).
+4. **Edit.** The page plays the video with the subtitles on it; click any line to jump there, fix text or times, shift everything by a few tenths of a second, then download. "Translate again" redoes only the English (with a new glossary) without listening again.
+5. **Export.** `.srt` / `.ass` / `.vtt`, or a new `.mkv` with Japanese and English as separate switchable tracks (nothing re-encoded), or the subtitles burned into the picture.
+
+## Settings
+
+Open **Settings** in the page: AI service, key, model, speech model, video card or processor, longest Japanese line, honorifics.
+The key is saved in `data/settings.json` on this computer only (readable by your user), and is never sent back to the page.
+Environment variables override the saved values: `ANISUB_API_KEY`, `ANISUB_BASE_URL`, `ANISUB_AI_MODEL`, `ANISUB_ASR_MODEL`, `ANISUB_DEVICE`, `ANISUB_DATA` (where data lives), `ANISUB_PORT`.
+
+Your video is never uploaded anywhere. With the AI option, only the **Japanese text** of the lines (not audio or video) is sent to the service you chose.
+Files given by path are read in place and never changed or deleted; removing an episode in the page only removes AniSub's copy of the subtitles (and an upload's copy of the video).
+
+## Tests
+
+```
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+43 tests cover subtitle shaping and the file formats, the AI translation (against a stand-in service: batches, context, glossary, rate limits, bad keys, malformed answers), the job flow for every mode, uploads, editing, stopping, exports, and the engine's own code.
+
+**Not verified here:** the real Whisper models (they could not be downloaded where this was built), a real AI service, NVIDIA GPU use, and Windows. Tests use a stand-in speech model and a stand-in AI service. Expect to find rough edges on your first real episode and report them.
+
+## Limits
+
+- Whisper can mis-hear fast, overlapping, shouted or whispered speech and songs; the editor is there for that.
+- Subtitles come from speech only: on-screen signs and songs' lyrics are not read.
+- A job at a time; the speech model uses the whole video card.
+
+MIT licence.

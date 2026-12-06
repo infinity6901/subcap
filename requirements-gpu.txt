@@ -1,0 +1,3 @@
+# Only for NVIDIA video cards (RTX 3050 and the like). faster-whisper needs CUDA 12 libraries; these bring them.
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*
