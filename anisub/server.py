@@ -17,7 +17,8 @@ if not WEB.exists():                                       # a packaged .exe unp
 async def _lifespan(_app):
     config.JOBS.mkdir(parents=True, exist_ok=True)
     jobs.load_all()
-    tools.add_cuda_dlls()                                  # before the speech engine is first loaded
+    if not os.environ.get("ANISUB_NO_CUDA_DLLS"):
+        tools.add_cuda_dlls()                              # before the speech engine is first loaded
     tools.start_check()                                    # finds, or on Windows fetches, ffmpeg without holding the page up
     yield
 
@@ -255,7 +256,17 @@ def main() -> None:
     if not a.no_browser:
         threading.Timer(1.2, lambda: webbrowser.open(f"http://{a.host}:{port}")).start()
     print(f"AniSub {__version__}: open http://{a.host}:{port} in your browser (Ctrl+C to stop)")
-    uvicorn.run(app, host=a.host, port=port, log_level="warning")
+    import faulthandler, traceback
+    config.DATA.mkdir(parents=True, exist_ok=True)
+    crash = open(config.DATA / "crash.log", "a", encoding="utf-8")      # a hard crash (a bad DLL, say) leaves its trace here
+    faulthandler.enable(file=crash, all_threads=True)
+    try:
+        uvicorn.run(app, host=a.host, port=port, log_level="warning")
+    except BaseException:
+        traceback.print_exc()
+        traceback.print_exc(file=crash)
+        raise
+    print("AniSub stopped.")
 
 
 if __name__ == "__main__":

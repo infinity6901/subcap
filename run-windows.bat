@@ -52,5 +52,7 @@ if not errorlevel 1 (
   )
 )
 
-.venv\Scripts\python -m anisub.server
+.venv\Scripts\python -X faulthandler -m anisub.server
+echo.
+echo AniSub stopped (exit code %errorlevel%). If it was not you, send this window's text and data\crash.log.
 pause
