@@ -1,27 +1,41 @@
 @echo off
+setlocal EnableDelayedExpansion
 rem Starts AniSub. The first run makes a private Python environment and installs what it needs (a few minutes).
 rem The speech libraries only exist for Python 3.10 to 3.13, so those are looked for first (the newest Python,
 rem for example 3.14 or 3.15, usually has no builds of them yet).
 cd /d "%~dp0"
-if not exist .venv\Scripts\python.exe (
-  set "PY="
-  for %%V in (3.13 3.12 3.11 3.10) do if not defined PY (
-    py -%%V -c "import sys" >nul 2>nul && set "PY=py -%%V"
-  )
+if exist .venv\Scripts\python.exe goto run
+
+set "PY="
+for %%V in (3.13 3.12 3.11 3.10) do (
   if not defined PY (
-    echo AniSub needs Python 3.10, 3.11, 3.12 or 3.13. Newer versions do not work yet.
-    echo Install Python 3.12 from https://www.python.org/downloads/windows/ and run this again.
-    pause & exit /b 1
-  )
-  echo Using %PY%
-  %PY% -m venv .venv || (pause & exit /b 1)
-  .venv\Scripts\python -m pip install --upgrade pip >nul
-  .venv\Scripts\python -m pip install -r requirements.txt || (
-    echo Install failed. Removing the half-made environment so the next run starts clean.
-    rmdir /s /q .venv
-    pause & exit /b 1
+    py -%%V -c "import sys" >nul 2>nul
+    if not errorlevel 1 set "PY=py -%%V"
   )
 )
-where ffmpeg >nul 2>nul || echo ffmpeg was not found. Install it ^(winget install ffmpeg^) and run this again.
+if not defined PY (
+  echo AniSub needs Python 3.10, 3.11, 3.12 or 3.13. Newer versions do not work yet.
+  echo Install Python 3.12 from https://www.python.org/downloads/windows/ and run this again.
+  pause
+  exit /b 1
+)
+echo Using !PY!
+!PY! -m venv .venv
+if errorlevel 1 (
+  pause
+  exit /b 1
+)
+.venv\Scripts\python -m pip install --upgrade pip >nul
+.venv\Scripts\python -m pip install -r requirements.txt
+if errorlevel 1 (
+  echo Install failed. Removing the half-made environment so the next run starts clean.
+  rmdir /s /q .venv
+  pause
+  exit /b 1
+)
+
+:run
+where ffmpeg >nul 2>nul
+if errorlevel 1 echo ffmpeg was not found. Install it (winget install ffmpeg) and run this again.
 .venv\Scripts\python -m anisub.server
 pause
