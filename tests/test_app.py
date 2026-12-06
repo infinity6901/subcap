@@ -13,6 +13,7 @@ class FakeEngine:
     """Stands in for the speech model: returns fixed lines, and remembers what it was asked."""
     def __init__(self):
         self.calls, self.gate, self.heard = [], None, threading.Event()
+        self.gate_tr, self.heard_tr = None, threading.Event()
     def transcribe(self, audio, task="transcribe", progress=lambda f, m="": None, settings=None, on_segments=None):
         assert Path(audio).exists()
         self.calls.append(task)
@@ -22,6 +23,11 @@ class FakeEngine:
             self.heard.set()
         if self.gate:
             self.gate.wait(10); progress(0.6)
+        if on_segments and task == "translate":                  # the first English line is heard; then held up here
+            on_segments([dict(start=1.0, end=3.0, text="Hello there.", logprob=-0.2, no_speech=0, compression=1)])
+            self.heard_tr.set()
+            if self.gate_tr:
+                self.gate_tr.wait(10)
         if task == "translate":
             return [dict(start=1.0, end=3.0, text="Hello there.", logprob=-0.2, no_speech=0, compression=1),
                     dict(start=4.0, end=6.0, text="What?", logprob=-0.2, no_speech=0, compression=1)]
@@ -352,3 +358,35 @@ def test_an_offline_model_that_cannot_translate_is_refused_up_front_and_a_custom
     j = wait(c, start(c, video, mode="en", translator="offline"))
     assert j["status"] == "done"
     config.save({"offline_model": "auto"})
+
+
+def _read_while_running(c, jid, want):
+    for _ in range(200):
+        j = c.get(f"/api/jobs/{jid}").json()
+        if want(j):
+            return j
+        time.sleep(0.05)
+    raise AssertionError("never showed: " + json.dumps(j, ensure_ascii=False)[:400])
+
+
+def test_offline_english_shows_up_line_by_line_next_to_the_japanese(env, video):
+    c, eng, _ = env
+    eng.gate_tr = threading.Event()
+    jid = start(c, video, mode="both", translator="offline")
+    assert eng.heard_tr.wait(10)
+    j = _read_while_running(c, jid, lambda j: any(x["en"] for x in j["cues"]))
+    assert j["status"] == "running" and [(x["ja"], x["en"]) for x in j["cues"]] == [("こんにちは。", "Hello there."), ("なに？", "")]
+    eng.gate_tr.set()
+    assert [x["en"] for x in wait(c, jid)["cues"]] == ["Hello there.", "What?"]
+
+
+def test_english_only_offline_also_shows_lines_as_they_come(env, video):
+    c, eng, _ = env
+    config.save({"api_key": ""}); os.environ["ANISUB_API_KEY"] = ""
+    eng.gate_tr = threading.Event()
+    jid = start(c, video, mode="en", translator="offline")
+    assert eng.heard_tr.wait(10)
+    j = _read_while_running(c, jid, lambda j: j["cues"])
+    assert j["status"] == "running" and [(x["ja"], x["en"]) for x in j["cues"]] == [("", "Hello there.")]
+    eng.gate_tr.set()
+    assert len(wait(c, jid)["cues"]) == 2

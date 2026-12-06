@@ -226,8 +226,9 @@ def _set(jid: str, **kw) -> None:
         _save(snap)
 
 
-def _live_listener(jid: str, mc: int, every: float = 1.5):
-    """A callback for the speech engine: now and then, tidy the lines heard so far and publish them."""
+def _live(jid: str, build, every: float = 1.5):
+    """A callback for the speech engine: now and then, turn the lines heard so far into subtitle lines with `build` and
+    publish them, so the page shows progress while the model is still working."""
     last = [0.0]
 
     def on(segs: list[dict]) -> None:
@@ -235,9 +236,16 @@ def _live_listener(jid: str, mc: int, every: float = 1.5):
         if now - last[0] < every:
             return
         last[0] = now
-        cu = subs.shape([{"start": s["start"], "end": s["end"], "ja": s["text"], "en": "", "words": s.get("words")} for s in asr.clean(segs)], max_chars=mc)
-        _publish(jid, cu)
+        _publish(jid, build(asr.clean(segs)))
     return on
+
+
+def _ja_cues(segs: list[dict], mc: int) -> list[dict]:
+    return subs.shape([{"start": s["start"], "end": s["end"], "ja": s["text"], "en": "", "words": s.get("words")} for s in segs], max_chars=mc)
+
+
+def _en_cues(segs: list[dict]) -> list[dict]:
+    return subs.shape([{"start": s["start"], "end": s["end"], "ja": "", "en": s["text"]} for s in segs], max_chars=10 ** 6)
 
 
 def _reporter(jid: str, stage: str):
@@ -302,11 +310,11 @@ def _listen(jid, src, d, settings, opts, mode, translator) -> list[dict]:
     media.extract_audio(src, wav, media.pick_audio(info, int(opts["track"]) if str(opts.get("track", "")).isdigit() else None))
     report = _reporter(jid, "listen")
     if mode == "en" and translator == "offline":            # Whisper's English alone: one pass, English only
-        segs = asr.clean(asr.engine().transcribe(wav, "translate", report, settings))
-        return subs.shape([{"start": s["start"], "end": s["end"], "ja": "", "en": s["text"]} for s in segs], max_chars=10 ** 6)
+        segs = asr.clean(asr.engine().transcribe(wav, "translate", report, settings, on_segments=_live(jid, _en_cues)))
+        return _en_cues(segs)
     mc = int(opts.get("max_chars") or settings["max_chars"])
-    segs = asr.clean(asr.engine().transcribe(wav, "transcribe", report, settings, on_segments=_live_listener(jid, mc)))
-    return subs.shape([{"start": s["start"], "end": s["end"], "ja": s["text"], "en": "", "words": s.get("words")} for s in segs], max_chars=mc)
+    segs = asr.clean(asr.engine().transcribe(wav, "transcribe", report, settings, on_segments=_live(jid, lambda c: _ja_cues(c, mc))))
+    return _ja_cues(segs, mc)
 
 
 def _wait(jid: str, seconds: float, message: str) -> None:
@@ -347,5 +355,8 @@ def _translate(jid, cu, d, settings, opts, translator) -> list[dict]:
     wav = d / "audio.wav"
     if not wav.exists():
         raise media.MediaError("The sound for this episode is gone; run it again from the start.")
-    segs = asr.clean(asr.engine().transcribe(wav, "translate", report, settings))
-    return subs.align_by_time(cu, [{"start": s["start"], "end": s["end"], "text": s["text"]} for s in segs])
+    def lay(segs):                                      # English heard so far, laid over the Japanese lines by time
+        return subs.align_by_time(cu, [{"start": s["start"], "end": s["end"], "text": s["text"]} for s in segs])
+    _publish(jid, cu)
+    segs = asr.clean(asr.engine().transcribe(wav, "translate", report, settings, on_segments=_live(jid, lay)))
+    return lay(segs)
