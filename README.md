@@ -8,9 +8,9 @@ Drop in an episode, pick what you want, and get an `.srt`, `.ass` or `.vtt` file
 
 ## Run it
 
-You need Python 3.10+ and [ffmpeg](https://ffmpeg.org/download.html) (`ffmpeg` and `ffprobe` must run from a terminal).
+You need Python **3.10 to 3.13** (not 3.14 or newer: the speech libraries have no builds for them yet) and [ffmpeg](https://ffmpeg.org/download.html) (`ffmpeg` and `ffprobe` must run from a terminal).
 
-- Windows: double-click `run-windows.bat`
+- Windows: double-click `run-windows.bat` (it picks a suitable Python by itself if several are installed)
 - Linux / macOS: `./run.sh`
 
 Your browser opens at <http://127.0.0.1:8765>. The first episode downloads the speech model (about 0.5–3 GB, depending on the model).
