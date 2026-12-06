@@ -162,7 +162,9 @@ const fmt = t => { t = Math.max(0, t); const m = Math.floor(t / 60), s = (t % 60
 async function status() {
   ST = await j('/api/status');
   const c = [];
-  c.push(`<span class="chip ${ST.ffmpeg ? '' : 'bad'}">${ST.ffmpeg ? 'ffmpeg ready' : 'ffmpeg missing'}</span>`);
+  c.push(`<span class="chip ${ST.ffmpeg || ST.ffmpeg_busy ? '' : 'bad'}" title="${esc(ST.ffmpeg_message)}">${ST.ffmpeg ? 'ffmpeg ready' : ST.ffmpeg_busy ? esc(ST.ffmpeg_message || 'checking ffmpeg…') : 'ffmpeg missing'}</span>`);
+  if (!ST.ffmpeg && !ST.ffmpeg_busy && ST.ffmpeg_message) $('#startMsg').innerHTML = '<span class="err">' + esc(ST.ffmpeg_message) + '</span>';
+  if (!ST.ffmpeg && ST.ffmpeg_busy) setTimeout(status, 1500);
   c.push(`<span class="chip">${ST.device === 'cuda' ? 'video card' : 'processor'}</span>`);
   c.push(`<span class="chip" title="speech model">${esc(ST.model.split('/').pop())}</span>`);
   c.push(`<span class="chip ${ST.settings.has_key ? '' : 'bad'}">${ST.settings.has_key ? 'AI key set' : 'no AI key'}</span>`);

@@ -9,10 +9,6 @@ class MediaError(Exception):
     pass
 
 
-def have_ffmpeg() -> bool:
-    return bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
-
-
 def probe(path: Path) -> dict:
     """{"duration": seconds, "audio": [{"index", "lang", "title", "channels"}], "width", "height", "has_video"}"""
     try:

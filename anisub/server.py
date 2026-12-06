@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
-from . import __version__, asr, config, jobs, media, subs, translate
+from . import __version__, asr, config, jobs, media, subs, tools, translate
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 if not WEB.exists():                                       # a packaged .exe unpacks the page next to the code
@@ -17,6 +17,8 @@ if not WEB.exists():                                       # a packaged .exe unp
 async def _lifespan(_app):
     config.JOBS.mkdir(parents=True, exist_ok=True)
     jobs.load_all()
+    tools.add_cuda_dlls()                                  # before the speech engine is first loaded
+    tools.start_check()                                    # finds, or on Windows fetches, ffmpeg without holding the page up
     yield
 
 
@@ -50,7 +52,7 @@ def index():
 def status():
     s = config.load()
     model, dev, _ = asr.Engine.pick(s)
-    return {"version": __version__, "ffmpeg": media.have_ffmpeg(), "model": model, "device": dev,
+    return {"version": __version__, "ffmpeg": tools.ready(), "ffmpeg_busy": tools.state["busy"], "ffmpeg_message": tools.state["message"], "model": model, "device": dev,
             "models": asr.MODEL_CHOICES, "presets": {k: {"base_url": v[0], "ai_model": v[1]} for k, v in config.PRESETS.items()},
             "settings": config.public(s)}
 
@@ -74,8 +76,10 @@ def list_jobs():
 async def new_job(request: Request, file: UploadFile | None = File(None), path: str = Form(""), mode: str = Form("both"),
                   translator: str = Form("ai"), glossary: str = Form(""), notes: str = Form(""), track: str = Form(""),
                   keep_honorifics: str = Form("1"), max_chars: str = Form("")):
-    if not media.have_ffmpeg():
-        raise HTTPException(400, "ffmpeg is not installed. Install it and restart AniSub.")
+    if not tools.ready():
+        if tools.state["busy"]:
+            raise HTTPException(409, "AniSub is still getting ffmpeg ready (" + (tools.state["message"] or "a moment") + "). Try again in a minute.")
+        raise HTTPException(400, tools.state["message"] or "ffmpeg is not installed. Install it and restart AniSub.")
     opts = {"mode": mode, "translator": translator, "glossary": glossary, "notes": notes, "track": track,
             "keep_honorifics": keep_honorifics not in ("0", "false", ""), "max_chars": int(max_chars) if max_chars.isdigit() else None}
     if mode in ("en", "both") and translator == "ai" and not config.load().get("api_key"):

@@ -1,10 +1,12 @@
 @echo off
 setlocal EnableDelayedExpansion
-rem Starts AniSub. The first run makes a private Python environment and installs what it needs (a few minutes).
+rem Starts AniSub and makes sure what it needs is there: a suitable Python environment, the Python packages (checked on
+rem every start, so an update that needs a new one just works), the NVIDIA libraries when there is an NVIDIA card, and
+rem ffmpeg (AniSub fetches it by itself when it is missing).
 rem The speech libraries only exist for Python 3.10 to 3.13, so those are looked for first (the newest Python,
 rem for example 3.14 or 3.15, usually has no builds of them yet).
 cd /d "%~dp0"
-if exist .venv\Scripts\python.exe goto run
+if exist .venv\Scripts\python.exe goto packages
 
 set "PY="
 for %%V in (3.13 3.12 3.11 3.10) do (
@@ -26,16 +28,23 @@ if errorlevel 1 (
   exit /b 1
 )
 .venv\Scripts\python -m pip install --upgrade pip >nul
-.venv\Scripts\python -m pip install -r requirements.txt
+
+:packages
+echo Checking the Python packages...
+.venv\Scripts\python -m pip install -q -r requirements.txt
 if errorlevel 1 (
-  echo Install failed. Removing the half-made environment so the next run starts clean.
-  rmdir /s /q .venv
+  echo Install failed. If this was the first run, the half-made environment is removed so the next run starts clean.
+  if not exist .venv\.ok rmdir /s /q .venv
   pause
   exit /b 1
 )
+echo ok> .venv\.ok
 
-:run
-where ffmpeg >nul 2>nul
-if errorlevel 1 echo ffmpeg was not found. Install it (winget install ffmpeg) and run this again.
+where nvidia-smi >nul 2>nul
+if not errorlevel 1 (
+  echo NVIDIA card found: checking the GPU libraries...
+  .venv\Scripts\python -m pip install -q -r requirements-gpu.txt || echo The GPU libraries could not be installed; AniSub will use the processor.
+)
+
 .venv\Scripts\python -m anisub.server
 pause
