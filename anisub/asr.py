@@ -3,7 +3,7 @@
 The rest of the program talks to an "engine" with one method, so tests (and other recognisers) can stand in for it:
     engine.transcribe(audio_path, task, progress) -> list of {"start", "end", "text", ...}
 """
-import re, threading, wave
+import os, re, threading, wave
 from pathlib import Path
 
 from . import config
@@ -31,6 +31,27 @@ def read_wav(path: Path):
             raise ValueError("expected 16-bit mono audio")
         raw = w.readframes(w.getnframes())
     return np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+
+
+def speech_regions(audio) -> list[tuple[float, float]]:
+    """Where there is a voice, from the Silero detector that ships inside faster-whisper (it runs on the processor, a few
+    seconds per hour of sound). Used to pull each line's start and end in to the sound that was really spoken."""
+    try:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+        got = get_speech_timestamps(audio, VadOptions(min_silence_duration_ms=250, speech_pad_ms=80))
+        return [(g["start"] / 16000.0, g["end"] / 16000.0) for g in got]
+    except Exception:
+        return []                                       # no detector: the lines keep Whisper's own times
+
+
+def snap(seg: dict, regions: list[tuple[float, float]], slack: float = 0.15) -> dict:
+    """Pull a line's start up to the first voice inside it and its end back to the last: Whisper starts lines a little
+    early and lets them run over the silence or music that follows. A line with no voice found in it is left alone."""
+    inside = [(s, e) for s, e in regions if e > seg["start"] + 0.05 and s < seg["end"] - 0.05]
+    if not inside:
+        return seg
+    start, end = max(seg["start"], inside[0][0] - slack), min(seg["end"], inside[-1][1] + slack)
+    return {**seg, "start": start, "end": end} if end - start >= 0.2 else seg
 
 
 class Engine:
@@ -81,16 +102,20 @@ class Engine:
         settings = settings or config.load()
         with self._lock:
             model = self._load(settings, progress, task)
+            samples = read_wav(Path(audio))
+            regions = speech_regions(samples)
+            words = bool(os.environ.get("ANISUB_WORD_TIMES"))      # word times are exact but crash the engine on some NVIDIA set-ups
             segments, info = model.transcribe(
-                read_wav(Path(audio)), language="ja", task=task, beam_size=5, vad_filter=True,
+                samples, language="ja", task=task, beam_size=5, vad_filter=True,
                 vad_parameters={"min_silence_duration_ms": 500, "speech_pad_ms": 200},
                 condition_on_previous_text=False,         # stops one bad line from repeating for the whole episode
-                word_timestamps=True, hallucination_silence_threshold=2.0,
+                word_timestamps=words, **({"hallucination_silence_threshold": 2.0} if words else {}),
                 temperature=(0.0, 0.2, 0.4))
             total = max(float(getattr(info, "duration", 0) or 0), 1.0)
             out = []
             for s in segments:
-                out.append({"start": float(s.start), "end": float(s.end), "text": s.text.strip(),
+                seg = snap({"start": float(s.start), "end": float(s.end)}, regions)
+                out.append({"start": seg["start"], "end": seg["end"], "text": s.text.strip(),
                             "logprob": getattr(s, "avg_logprob", 0.0), "no_speech": getattr(s, "no_speech_prob", 0.0),
                             "compression": getattr(s, "compression_ratio", 1.0),
                             "words": [(float(w.start), float(w.end), w.word) for w in (getattr(s, "words", None) or [])]})

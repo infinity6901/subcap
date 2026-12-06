@@ -39,7 +39,7 @@ def test_engine_loads_once_asks_for_japanese_with_the_safe_settings_and_reports_
     out2 = e.transcribe(a, "translate", lambda f, m="": None, {"device": "cpu", "asr_model": "small"})
     assert [m for m in made if isinstance(m, tuple)] == [("small", "cpu", "int8")]            # loaded once, kept
     kw = [m for m in made if isinstance(m, dict)]
-    assert kw[0]["language"] == "ja" and kw[0]["vad_filter"] and kw[0]["condition_on_previous_text"] is False and kw[1]["task"] == "translate"
+    assert kw[0]["language"] == "ja" and kw[0]["word_timestamps"] is False and kw[0]["vad_filter"] and kw[0]["condition_on_previous_text"] is False and kw[1]["task"] == "translate"
     assert [s["text"] for s in out] == ["こんにちは", "なに"] and seen[-2:] == [0.2, 0.99] and len(out2) == 2
 
 
@@ -59,3 +59,19 @@ def test_wav_reader_gives_floats_and_refuses_other_formats(tmp_path):
     import pytest
     with pytest.raises(ValueError):
         asr.read_wav(tmp_path / "s.wav")
+
+
+def test_snap_pulls_a_line_in_to_the_voice_inside_it():
+    regions = [(6.0, 6.8), (7.0, 8.0), (20.0, 21.0)]
+    s = asr.snap({"start": 4.34, "end": 14.82}, regions)
+    assert (round(s["start"], 2), round(s["end"], 2)) == (5.85, 8.15)         # the long tail over silence is cut, a little slack kept
+    assert asr.snap({"start": 30, "end": 31}, regions) == {"start": 30, "end": 31}        # no voice found: left alone
+    assert asr.snap({"start": 0, "end": 10}, []) == {"start": 0, "end": 10}
+    keep = asr.snap({"start": 6.5, "end": 6.9}, [(6.0, 6.8)])
+    assert keep["start"] == 6.5 and keep["end"] == 6.9                        # never widens a line
+
+
+def test_the_detector_finds_nothing_in_silence_and_never_raises(tmp_path):
+    import numpy as np
+    assert asr.speech_regions(np.zeros(16000 * 2, dtype=np.float32)) == []
+    assert asr.speech_regions("not audio") == []
