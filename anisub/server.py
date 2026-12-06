@@ -225,17 +225,31 @@ async def _blocking(fn, *args):
     return await asyncio.get_running_loop().run_in_executor(None, lambda: fn(*args))
 
 
+def free_port(host: str, start: int = 8421, tries: int = 40) -> int:
+    """The first port from `start` that nothing is listening on (else any free one the system hands out)."""
+    import socket
+    for port in list(range(start, start + tries)) + [0]:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sk:
+            try:
+                sk.bind((host, port))
+                return sk.getsockname()[1]
+            except OSError:
+                continue
+    raise OSError("no free port")
+
+
 def main() -> None:
     import argparse, uvicorn, webbrowser
     ap = argparse.ArgumentParser(description="AniSub: subtitles for Japanese anime")
     ap.add_argument("--host", default=os.environ.get("ANISUB_HOST", "127.0.0.1"))
-    ap.add_argument("--port", type=int, default=int(os.environ.get("ANISUB_PORT", "8765")))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("ANISUB_PORT", "0")), help="default: the first free port from 8421")
     ap.add_argument("--no-browser", action="store_true")
     a = ap.parse_args()
+    port = a.port or free_port(a.host)
     if not a.no_browser:
-        threading.Timer(1.2, lambda: webbrowser.open(f"http://{a.host}:{a.port}")).start()
-    print(f"AniSub {__version__}: open http://{a.host}:{a.port} in your browser (Ctrl+C to stop)")
-    uvicorn.run(app, host=a.host, port=a.port, log_level="warning")
+        threading.Timer(1.2, lambda: webbrowser.open(f"http://{a.host}:{port}")).start()
+    print(f"AniSub {__version__}: open http://{a.host}:{port} in your browser (Ctrl+C to stop)")
+    uvicorn.run(app, host=a.host, port=port, log_level="warning")
 
 
 if __name__ == "__main__":

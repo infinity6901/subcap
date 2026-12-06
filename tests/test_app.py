@@ -225,3 +225,12 @@ def test_the_page_is_served(env):
     c, _, _ = env
     r = c.get("/")
     assert r.status_code == 200 and "AniSub" in r.text
+
+
+def test_the_port_skips_ones_that_are_busy():
+    import socket
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(); busy = s.getsockname()[1]
+    try:
+        assert server.free_port("127.0.0.1", start=busy, tries=3) != busy
+    finally:
+        s.close()

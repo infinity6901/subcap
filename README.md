@@ -13,7 +13,7 @@ You need Python **3.10 to 3.13** (not 3.14 or newer: the speech libraries have n
 - Windows: double-click `run-windows.bat` (it picks a suitable Python by itself if several are installed)
 - Linux / macOS: `./run.sh`
 
-Your browser opens at <http://127.0.0.1:8765>. The first episode downloads the speech model (about 0.5–3 GB, depending on the model).
+Your browser opens at <http://127.0.0.1:8421> (or the next free port if that one is busy; the black window says which). To pin one, set `ANISUB_PORT` or run `python -m anisub.server --port 9000`. The first episode downloads the speech model (about 0.5–3 GB, depending on the model).
 
 **NVIDIA video card (much faster):** also run `pip install -r requirements-gpu.txt` inside `.venv`. Without it AniSub uses the processor and picks a small model.
 On a 4 GB card the default (Large v3 turbo, ~1.6 GB) fits; the full Large v3 needs 6 GB or more.
