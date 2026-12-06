@@ -42,11 +42,13 @@ textarea{min-height:70px;resize:vertical}
 .over-sub{margin-top:8px;min-height:64px;padding:8px 10px;border-radius:8px;background:#000;color:#fff;text-align:center}
 .over-sub .en{font-size:17px;font-weight:600}.over-sub .ja{font-size:13px;color:#ffe28a}
 .tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}.tools select,.tools input{width:auto}
-.cues{max-height:68vh;overflow:auto;border:1px solid var(--line);border-radius:10px}
-.cue{display:grid;grid-template-columns:70px 70px 1fr 1fr auto;gap:6px;padding:6px;border-bottom:1px solid var(--line);align-items:start}
-.cues.locked textarea,.cues.locked input,.cues.locked .x{pointer-events:none;opacity:.75}.cue.active{background:var(--hl)}.cue input[type=number]{padding:5px;font-size:13px}.cue textarea{min-height:40px;padding:5px 7px;font-size:14px}
-.cue .x{display:flex;flex-direction:column;gap:3px}
-@media (max-width:900px){.cue{grid-template-columns:1fr 1fr}.cue textarea{grid-column:1/-1}}
+.cues{height:68vh;overflow:auto;border:1px solid var(--line);border-radius:10px;position:relative;contain:strict}
+.cues .inner{position:relative;width:100%}
+.cue{position:absolute;left:0;right:0;display:grid;grid-template-columns:70px 70px 1fr 1fr auto;gap:6px;padding:6px;border-bottom:1px solid var(--line);align-items:start;overflow:hidden}
+.cue textarea{resize:none;height:70px}
+.cues.locked textarea,.cues.locked input,.cues.locked .x{pointer-events:none;opacity:.75}.cue.active{background:var(--hl)}.cue input[type=number]{padding:5px;font-size:13px}.cue textarea{min-height:40px;padding:5px 7px;font-size:14px;line-height:1.35}
+.cue .x{display:flex;flex-direction:column;gap:3px}.cue .x button{padding:0 9px;height:23px;line-height:1}
+@media (max-width:900px){.cue{grid-template-columns:1fr 1fr 1fr}.cue textarea{grid-column:1/-1;height:62px}.cue .x{flex-direction:row;grid-column:1/-1}}
 dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);max-width:520px;width:calc(100% - 24px);padding:20px}
 dialog::backdrop{background:#0007}
 .row{display:flex;gap:10px}.row>*{flex:1}
@@ -249,28 +251,64 @@ async function syncEditor(cur) {
 }
 function closeEd() { if (dirty && !confirm('You have unsaved changes. Close anyway?')) return; jobId = null; $('#editor').classList.remove('on'); $('#vid').removeAttribute('src'); }
 $('#closeEd').onclick = closeEd;
-function drawCues() {
-  $('#count').textContent = cues.length + ' lines';
-  $('#cues').classList.toggle('locked', running);
-  $('#cues').innerHTML = cues.map((c, i) => `<div class="cue" data-i="${i}">
+// The list is "windowed": a 700-line episode would be 3000 form fields, which makes scrolling crawl. Only the rows in
+// view (and a few above and below) exist as elements; every row has the same height, so their places are plain sums.
+const ROW = () => innerWidth <= 900 ? 168 : 92;
+let rows = new Map(), activeIdx = -1, rowH = 92, paint = 0;
+function rowHtml(c, i) {
+  return `<div class="cue${i === activeIdx ? ' active' : ''}" data-i="${i}" style="top:${i * rowH}px;height:${rowH}px">
     <input type="number" step="0.05" value="${c.start}" data-f="start"><input type="number" step="0.05" value="${c.end}" data-f="end">
     <textarea data-f="ja" placeholder="Japanese">${esc(c.ja)}</textarea><textarea data-f="en" placeholder="English">${esc(c.en)}</textarea>
-    <div class="x"><button class="small" data-act="seek" title="Play from here">▶</button><button class="small" data-act="add" title="Add a line after">＋</button><button class="small" data-act="del" title="Delete">✕</button></div></div>`).join('');
+    <div class="x"><button class="small" data-act="seek" title="Play from here">▶</button><button class="small" data-act="add" title="Add a line after">＋</button><button class="small" data-act="del" title="Delete">✕</button></div></div>`;
 }
+function drawCues() {                                   // the whole list changed: start over
+  $('#count').textContent = cues.length + ' lines';
+  const box = $('#cues'); box.classList.toggle('locked', running);
+  rowH = ROW(); rows = new Map(); const keep = box.scrollTop;
+  box.innerHTML = '<div class="inner"></div>'; box.firstChild.style.height = cues.length * rowH + 'px';
+  box.scrollTop = keep;                                  // an update must not throw the reader back to the top
+  windowRows();
+}
+function windowRows() {                                 // show exactly the rows near the viewport
+  const box = $('#cues'), inner = box.firstChild; if (!inner) return;
+  const first = Math.max(0, Math.floor(box.scrollTop / rowH) - 6), last = Math.min(cues.length - 1, Math.ceil((box.scrollTop + box.clientHeight) / rowH) + 6);
+  for (const [i, el] of rows) if (i < first || i > last) { el.remove(); rows.delete(i); }
+  let html = '';
+  for (let i = first; i <= last; i++) if (!rows.has(i)) html += rowHtml(cues[i], i);
+  if (html) {
+    const t = document.createElement('div'); t.innerHTML = html;
+    for (const el of [...t.children]) { rows.set(+el.dataset.i, el); inner.appendChild(el); }
+  }
+}
+$('#cues').addEventListener('scroll', () => { if (!paint) paint = requestAnimationFrame(() => { paint = 0; windowRows(); }); }, { passive: true });
+addEventListener('resize', () => { if ($('#editor').classList.contains('on') && ROW() !== rowH) drawCues(); });
 $('#cues').addEventListener('input', e => { const r = e.target.closest('.cue'); if (!r) return; const f = e.target.dataset.f; cues[+r.dataset.i][f] = (f === 'start' || f === 'end') ? parseFloat(e.target.value) || 0 : e.target.value; dirty = true; });
 $('#cues').addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return; const i = +b.closest('.cue').dataset.i;
   if (b.dataset.act === 'seek') { $('#vid').currentTime = cues[i].start; $('#vid').play(); }
-  if (b.dataset.act === 'del') { cues.splice(i, 1); dirty = true; drawCues(); }
-  if (b.dataset.act === 'add') { const p = cues[i]; cues.splice(i + 1, 0, { start: p.end, end: p.end + 1.5, ja: '', en: '' }); dirty = true; drawCues(); }
+  if (b.dataset.act === 'del') { cues.splice(i, 1); dirty = true; activeIdx = -1; drawCues(); }
+  if (b.dataset.act === 'add') { const p = cues[i]; cues.splice(i + 1, 0, { start: p.end, end: p.end + 1.5, ja: '', en: '' }); dirty = true; activeIdx = -1; drawCues(); }
 });
+// which line is on screen at this moment: look near the last answer first (playback only moves forward), else search
+function cueAt(t) {
+  const hit = i => i >= 0 && i < cues.length && t >= cues[i].start && t < cues[i].end;
+  if (hit(activeIdx)) return activeIdx;
+  if (hit(activeIdx + 1)) return activeIdx + 1;
+  let lo = 0, hi = cues.length - 1;                       // cues are sorted by start
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (cues[m].start <= t) lo = m + 1; else hi = m - 1; }
+  return hit(hi) ? hi : -1;
+}
 $('#vid').ontimeupdate = () => {
-  const t = $('#vid').currentTime; const k = cues.findIndex(c => t >= c.start && t < c.end);
-  const c = cues[k]; const mode = $('#dlMode').value, first = $('#dlFirst').value;
+  const k = cueAt($('#vid').currentTime), c = cues[k];
+  const mode = $('#dlMode').value;
   const en = c ? (c.en || (mode !== 'ja' ? c.ja : '')) : '', ja = c ? c.ja : '';
   $('#oEn').textContent = mode === 'ja' ? ja : en; $('#oJa').textContent = mode === 'both' && c && c.en ? ja : '';
-  document.querySelectorAll('.cue.active').forEach(x => x.classList.remove('active'));
-  if (k >= 0) { const r = document.querySelector(`.cue[data-i="${k}"]`); if (r) { r.classList.add('active'); const box = $('#cues'); if (!box.matches(':hover')) box.scrollTop = r.offsetTop - box.clientHeight / 3; } }
+  if (k === activeIdx) return;                            // same line as a moment ago: nothing else to do
+  rows.get(activeIdx)?.classList.remove('active'); activeIdx = k;
+  if (k < 0) return;
+  const box = $('#cues');
+  if (!box.matches(':hover')) { box.scrollTop = k * rowH - box.clientHeight / 3; windowRows(); }
+  rows.get(k)?.classList.add('active');
 };
 $('#save').onclick = async () => { try { cues = await j('/api/jobs/' + jobId + '/cues', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cues) }); dirty = false; drawCues(); toast('Saved'); } catch (e) { toast(e.message, 1); } };
 $('#shiftGo').onclick = () => { const d = parseFloat($('#shift').value) || 0; cues.forEach(c => { c.start = Math.max(0, +(c.start + d).toFixed(3)); c.end = Math.max(0.05, +(c.end + d).toFixed(3)); }); dirty = true; drawCues(); $('#shift').value = 0; };
