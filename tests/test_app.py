@@ -338,3 +338,17 @@ def test_resume_is_refused_when_there_is_nothing_to_resume(env, video):
     jid = start(c, video, mode="ja"); wait(c, jid)
     assert c.post(f"/api/jobs/{jid}/resume").status_code == 409
     assert c.post("/api/jobs/nope/resume").status_code == 404
+
+
+def test_an_offline_model_that_cannot_translate_is_refused_up_front_and_a_custom_one_is_accepted(env, video):
+    c, eng, _ = env
+    config.save({"offline_model": "deepdml/faster-whisper-large-v3-turbo-ct2"})
+    r = c.post("/api/jobs", data={"path": str(video), "mode": "en", "translator": "offline"})
+    assert r.status_code == 400 and "cannot translate" in r.json()["detail"]
+    assert c.post("/api/jobs", data={"path": str(video), "mode": "ja", "translator": "offline"}).status_code == 200     # Japanese only does not need it
+    config.save({"offline_model": "  my-org/my-whisper-ct2  "})
+    s = c.get("/api/status").json()
+    assert s["offline_model"] == "my-org/my-whisper-ct2" and "medium" in s["translate_models"] and s["settings"]["offline_model"] == "my-org/my-whisper-ct2"
+    j = wait(c, start(c, video, mode="en", translator="offline"))
+    assert j["status"] == "done"
+    config.save({"offline_model": "auto"})

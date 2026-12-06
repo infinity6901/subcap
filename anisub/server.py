@@ -53,7 +53,8 @@ def index():
 def status():
     s = config.load()
     model, dev, _ = asr.Engine.pick(s)
-    return {"version": __version__, "ffmpeg": tools.ready(), "ffmpeg_busy": tools.state["busy"], "ffmpeg_message": tools.state["message"], "model": model, "device": dev,
+    off = asr.Engine.pick(s, "translate")[0]
+    return {"offline_model": off, "translate_models": asr.TRANSLATE_CHOICES, "version": __version__, "ffmpeg": tools.ready(), "ffmpeg_busy": tools.state["busy"], "ffmpeg_message": tools.state["message"], "model": model, "device": dev,
             "models": asr.MODEL_CHOICES, "presets": {k: {"base_url": v[0], "ai_model": v[1]} for k, v in config.PRESETS.items()},
             "settings": config.public(s)}
 
@@ -81,6 +82,9 @@ async def new_job(request: Request, file: UploadFile | None = File(None), path: 
         if tools.state["busy"]:
             raise HTTPException(409, "AniSub is still getting ffmpeg ready (" + (tools.state["message"] or "a moment") + "). Try again in a minute.")
         raise HTTPException(400, tools.state["message"] or "ffmpeg is not installed. Install it and restart AniSub.")
+    off = asr.Engine.pick(config.load(), "translate")[0]
+    if translator == "offline" and mode in ("en", "both") and not asr.can_translate(off):
+        raise HTTPException(400, f"The offline English model ({off}) cannot translate: turbo, distil, Kotoba and English-only models were trained without it. Pick another in Settings.")
     opts = {"mode": mode, "translator": translator, "glossary": glossary, "notes": notes, "track": track,
             "keep_honorifics": keep_honorifics not in ("0", "false", ""), "max_chars": int(max_chars) if max_chars.isdigit() else None}
     if mode in ("en", "both") and translator == "ai" and not config.load().get("api_key"):
@@ -140,6 +144,9 @@ async def retranslate(jid: str, request: Request):
     body = await request.json()
     if body.get("translator", "ai") == "ai" and body.get("mode", "both") != "ja" and not config.load().get("api_key"):
         raise HTTPException(400, "Add an AI key in Settings first, or choose the offline translation.")
+    off = asr.Engine.pick(config.load(), "translate")[0]
+    if body.get("translator") == "offline" and body.get("mode", "both") != "ja" and not asr.can_translate(off):
+        raise HTTPException(400, f"The offline English model ({off}) cannot translate. Pick another in Settings.")
     j = jobs.retranslate(jid, body)
     if j is None:
         raise HTTPException(409, "That job is still running.")

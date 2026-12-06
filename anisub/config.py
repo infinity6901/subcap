@@ -26,6 +26,7 @@ PRESETS = {                                          # AI services that speak th
 DEFAULTS = {
     "provider": "gemini", "base_url": PRESETS["gemini"][0], "ai_model": PRESETS["gemini"][1], "api_key": "",
     "asr_model": "auto",          # auto: a large model on a video card, a small one on the processor
+    "offline_model": "auto",      # the Whisper model for the offline English (any faster-whisper model name or folder)
     "device": "auto",             # auto | cuda | cpu
     "max_chars": 28,              # longest Japanese subtitle line before it is cut
     "keep_honorifics": True,      # -san, -kun, -senpai stay in the English
@@ -44,7 +45,7 @@ def load() -> dict:
             s = {}
     s = {**DEFAULTS, **{k: v for k, v in s.items() if k in DEFAULTS}}
     for env, key in (("ANISUB_API_KEY", "api_key"), ("ANISUB_BASE_URL", "base_url"), ("ANISUB_AI_MODEL", "ai_model"),
-                     ("ANISUB_ASR_MODEL", "asr_model"), ("ANISUB_DEVICE", "device")):
+                     ("ANISUB_ASR_MODEL", "asr_model"), ("ANISUB_OFFLINE_MODEL", "offline_model"), ("ANISUB_DEVICE", "device")):
         if os.environ.get(env):
             s[key] = os.environ[env]
     return s
@@ -55,6 +56,8 @@ def save(new: dict) -> dict:
     for k, v in new.items():
         if k not in DEFAULTS:
             continue
+        if k in ("asr_model", "offline_model"):
+            v = str(v or "auto").strip()[:200] or "auto"
         if k == "api_key" and v in (None, "", "••••"):      # the page never gets the key back, so "unchanged" is not "erase"
             continue
         cur[k] = v

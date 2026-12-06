@@ -75,3 +75,17 @@ def test_the_detector_finds_nothing_in_silence_and_never_raises(tmp_path):
     import numpy as np
     assert asr.speech_regions(np.zeros(16000 * 2, dtype=np.float32)) == []
     assert asr.speech_regions("not audio") == []
+
+
+def test_switching_models_lets_go_of_the_first_one(monkeypatch, tmp_path):
+    made, alive = [], []
+    class M:
+        def __init__(self, name, device, compute_type, download_root):
+            made.append(name); alive.append(name); self.name = name
+        def __del__(self): alive.remove(self.name)
+        def transcribe(self, audio, **kw): return iter([]), types.SimpleNamespace(duration=1)
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=M))
+    e, a = asr.Engine(), wav(tmp_path / "a.wav")
+    s = {"device": "cuda", "asr_model": "deepdml/faster-whisper-large-v3-turbo-ct2", "offline_model": "medium"}
+    e.transcribe(a, "transcribe", settings=s); e.transcribe(a, "translate", settings=s); e.transcribe(a, "translate", settings=s)
+    assert made == ["deepdml/faster-whisper-large-v3-turbo-ct2", "medium"] and alive == ["medium"]      # one in memory at a time, and no reload

@@ -33,6 +33,23 @@ def read_wav(path: Path):
     return np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
 
 
+# Models for Whisper's own English ("translate" task). Not every Whisper can: the turbo, distilled (distil-*, Kotoba) and
+# English-only (*.en) ones were trained without it, so they would give Japanese or nonsense.
+TRANSLATE_CHOICES = {
+    "auto": "Automatic (Medium on a video card, Small on the processor)",
+    "medium": "Medium (~1.5 GB, a good balance)",
+    "large-v3": "Large v3 (best, ~3 GB, wants a 6 GB+ card)",
+    "large-v2": "Large v2 (~3 GB, often steadier than v3 for translation)",
+    "small": "Small (fast, rougher, ~0.5 GB)",
+    "base": "Base (very fast, rough)",
+}
+
+
+def can_translate(model: str) -> bool:
+    m = (model or "").lower()
+    return not ("turbo" in m or "distil" in m or "kotoba" in m or m.endswith(".en") or "-en" in m.rsplit("/", 1)[-1])
+
+
 def speech_regions(audio) -> list[tuple[float, float]]:
     """Where there is a voice, from the Silero detector that ships inside faster-whisper (it runs on the processor, a few
     seconds per hour of sound). Used to pull each line's start and end in to the sound that was really spoken."""
@@ -71,11 +88,15 @@ class Engine:
                 dev = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
             except Exception:
                 dev = "cpu"
-        model = settings.get("asr_model", "auto")
-        if model == "auto":
-            model = "deepdml/faster-whisper-large-v3-turbo-ct2" if dev == "cuda" else "small"
-        if task == "translate" and (model == "auto" or "turbo" in model or "kotoba" in model):
-            model = "medium" if dev == "cuda" else "small"
+        if task == "translate":                             # its own model: the one for listening may be unable to translate
+            model = (settings.get("offline_model") or "").strip() or "auto"
+            if model == "auto":
+                own = (settings.get("asr_model") or "").strip() or "auto"
+                model = own if own != "auto" and can_translate(own) else ("medium" if dev == "cuda" else "small")
+        else:
+            model = (settings.get("asr_model") or "").strip() or "auto"
+            if model == "auto":
+                model = "deepdml/faster-whisper-large-v3-turbo-ct2" if dev == "cuda" else "small"
         return model, dev, ("int8_float16" if dev == "cuda" else "int8")
 
     def _load(self, settings: dict, progress, task: str = "transcribe"):
@@ -83,6 +104,9 @@ class Engine:
         if self._key == (model, dev):
             return self._model
         from faster_whisper import WhisperModel          # imported late: the page works without it installed
+        if self._model is not None:                      # let go of the other model first: a 4 GB card cannot hold two
+            self._model, self._key = None, None
+            import gc; gc.collect()
         progress(0.0, f"Loading the speech model ({model}) — the first time it is downloaded")
         config.MODELS.mkdir(parents=True, exist_ok=True)
         try:

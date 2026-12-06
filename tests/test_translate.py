@@ -180,3 +180,18 @@ def test_progress_after_a_failure_is_kept_in_the_cues(ai):
     with pytest.raises(translate.TranslateError):
         translate.translate_ai(cu, settings(ai), batch=2)
     assert [c["en"] for c in cu] == ["EN(行0)", "EN(行1)", "", ""]
+
+
+def test_the_offline_english_model_can_be_chosen_separately_from_the_listening_model():
+    s = {"device": "cuda", "asr_model": "deepdml/faster-whisper-large-v3-turbo-ct2", "offline_model": "large-v2"}
+    assert asr.Engine.pick(s, "translate")[0] == "large-v2" and asr.Engine.pick(s)[0] == "deepdml/faster-whisper-large-v3-turbo-ct2"
+    assert asr.Engine.pick({**s, "offline_model": "my-org/my-whisper-ct2"}, "translate")[0] == "my-org/my-whisper-ct2"       # any name or folder
+    assert asr.Engine.pick({**s, "offline_model": "auto"}, "translate")[0] == "medium"
+    assert asr.Engine.pick({"device": "cuda", "asr_model": "large-v3", "offline_model": "auto"}, "translate")[0] == "large-v3"   # reuse a capable one
+    assert asr.Engine.pick({"device": "cpu", "offline_model": " "}, "translate")[0] == "small"
+
+
+def test_which_whispers_can_translate():
+    assert all(asr.can_translate(m) for m in ("medium", "large-v3", "large-v2", "small", "Systran/faster-whisper-large-v3", r"C:\models\my-whisper"))
+    assert not any(asr.can_translate(m) for m in ("deepdml/faster-whisper-large-v3-turbo-ct2", "Systran/faster-distil-whisper-large-v3",
+                                                  "kotoba-tech/kotoba-whisper-v2.0-faster", "small.en", "Systran/faster-whisper-small.en"))

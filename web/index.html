@@ -139,7 +139,12 @@ dialog::backdrop{background:#0007}
   <select id="sProv"><option value="gemini">Google Gemini (free tier available)</option><option value="openai">OpenAI</option><option value="openrouter">OpenRouter</option><option value="custom">Other (OpenAI-compatible address)</option></select>
   <label>Key</label><input type="password" id="sKey" autocomplete="off" placeholder="paste a key; leave empty to keep the saved one">
   <div class="row"><div><label>Address</label><input type="text" id="sBase"></div><div><label>Model</label><input type="text" id="sAi"></div></div>
-  <label>Speech model (what listens to the episode)</label><select id="sAsr"></select>
+  <label>Speech model (what listens to the episode)</label><input type="text" id="sAsr" list="asrList" placeholder="automatic">
+  <datalist id="asrList"></datalist>
+  <div class="hint">Pick one, or type any faster-whisper model name from Hugging Face or a folder on this computer.</div>
+  <label>Offline English model (Whisper's own translation, used when you choose "Offline")</label><input type="text" id="sOff" list="offList" placeholder="automatic">
+  <datalist id="offList"></datalist>
+  <div class="hint">Must be a Whisper that can translate: turbo, distil-, Kotoba and *.en models cannot.</div>
   <div class="row"><div><label>Run on</label><select id="sDev"><option value="auto">Automatic</option><option value="cuda">Video card</option><option value="cpu">Processor</option></select></div>
   <div><label>Longest Japanese line (characters)</label><input type="number" id="sMax" min="10" max="80"></div></div>
   <div class="row"><div><label>AI requests per minute (lower = gentler on free plans)</label><input type="number" id="sRpm" min="1" max="120"></div><div><label>Lines per request</label><input type="number" id="sBatch" min="5" max="100"></div></div>
@@ -178,7 +183,7 @@ function hint() {
   const off = document.querySelector('input[name=translator]:checked').value === 'offline';
   const mode = document.querySelector('input[name=mode]:checked').value;
   $('#trHint').textContent = mode === 'ja' ? 'Japanese only: no translation needed.' :
-    off ? "Whisper's own English: free and private, rougher on slang and tone. Needs more time on a weak card." :
+    off ? ("Whisper's own English with the " + (ST ? ST.offline_model.split('/').pop() : '') + " model (change it in Settings): free and private, rougher on slang and tone.") :
           (ST && ST.settings.has_key ? 'Natural English that keeps names and tone steady.' : 'Needs an AI key: open Settings. Or pick Offline.');
 }
 document.querySelectorAll('input[name=translator],input[name=mode]').forEach(e => e.onchange = hint);
@@ -342,13 +347,14 @@ $('#dlMode').onchange = () => $('#vid').ontimeupdate();
 $('#settingsBtn').onclick = async () => {
   await status(); const s = ST.settings;
   $('#sProv').value = s.provider; $('#sBase').value = s.base_url; $('#sAi').value = s.ai_model; $('#sKey').value = ''; $('#sKey').placeholder = s.has_key ? 'a key is saved; paste a new one to replace it' : 'paste a key';
-  $('#sAsr').innerHTML = Object.entries(ST.models).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join(''); $('#sAsr').value = s.asr_model;
+  $('#asrList').innerHTML = Object.entries(ST.models).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join(''); $('#sAsr').value = s.asr_model === 'auto' ? '' : s.asr_model;
+  $('#offList').innerHTML = Object.entries(ST.translate_models).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join(''); $('#sOff').value = s.offline_model === 'auto' ? '' : s.offline_model;
   $('#sDev').value = s.device; $('#sMax').value = s.max_chars; $('#sRpm').value = s.ai_rpm; $('#sBatch').value = s.ai_batch; $('#sHon').checked = !!s.keep_honorifics; $('#dlg').showModal();
 };
 $('#sProv').onchange = () => { const p = ST.presets[$('#sProv').value]; if (p && $('#sProv').value !== 'custom') { $('#sBase').value = p.base_url; $('#sAi').value = p.ai_model; } };
 $('#sCancel').onclick = () => $('#dlg').close();
 $('#sSave').onclick = async () => {
-  try { await j('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: $('#sProv').value, api_key: $('#sKey').value, base_url: $('#sBase').value, ai_model: $('#sAi').value, asr_model: $('#sAsr').value, device: $('#sDev').value, max_chars: parseInt($('#sMax').value) || 28, ai_rpm: parseInt($('#sRpm').value) || 12, ai_batch: parseInt($('#sBatch').value) || 40, keep_honorifics: $('#sHon').checked }) }); $('#dlg').close(); status(); toast('Saved'); }
+  try { await j('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: $('#sProv').value, api_key: $('#sKey').value, base_url: $('#sBase').value, ai_model: $('#sAi').value, asr_model: $('#sAsr').value.trim() || 'auto', offline_model: $('#sOff').value.trim() || 'auto', device: $('#sDev').value, max_chars: parseInt($('#sMax').value) || 28, ai_rpm: parseInt($('#sRpm').value) || 12, ai_batch: parseInt($('#sBatch').value) || 40, keep_honorifics: $('#sHon').checked }) }); $('#dlg').close(); status(); toast('Saved'); }
   catch (e) { toast(e.message, 1); }
 };
 status().then(refresh);
