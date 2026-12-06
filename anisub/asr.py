@@ -3,7 +3,7 @@
 The rest of the program talks to an "engine" with one method, so tests (and other recognisers) can stand in for it:
     engine.transcribe(audio_path, task, progress) -> list of {"start", "end", "text", ...}
 """
-import re, threading
+import re, threading, wave
 from pathlib import Path
 
 from . import config
@@ -20,6 +20,17 @@ MODEL_CHOICES = {
 
 # Phrases Whisper makes up over silence or music; they are only dropped when the model was also unsure.
 _PHANTOM = re.compile(r"^(ご視聴ありがとうございました|ご視聴ありがとうございます|チャンネル登録(よろしく|お願い)(お願い)?します?|おやすみなさい|字幕[:：].*|ありがとうございました)[。！!\s]*$")
+
+
+def read_wav(path: Path):
+    """The 16 kHz mono wav AniSub itself made, as the float array the model takes. Doing this here, instead of handing
+    the model a file name, keeps AniSub independent of the audio decoder inside faster-whisper (its newest PyAV broke it)."""
+    import numpy as np
+    with wave.open(str(path), "rb") as w:
+        if w.getsampwidth() != 2 or w.getnchannels() != 1:
+            raise ValueError("expected 16-bit mono audio")
+        raw = w.readframes(w.getnframes())
+    return np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
 
 
 class Engine:
@@ -69,7 +80,7 @@ class Engine:
         with self._lock:
             model = self._load(settings, progress, task)
             segments, info = model.transcribe(
-                str(audio), language="ja", task=task, beam_size=5, vad_filter=True,
+                read_wav(Path(audio)), language="ja", task=task, beam_size=5, vad_filter=True,
                 vad_parameters={"min_silence_duration_ms": 500, "speech_pad_ms": 200},
                 condition_on_previous_text=False,         # stops one bad line from repeating for the whole episode
                 word_timestamps=False, temperature=(0.0, 0.2, 0.4))

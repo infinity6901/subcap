@@ -250,6 +250,8 @@ def main() -> None:
     ap.add_argument("--no-browser", action="store_true")
     a = ap.parse_args()
     port = a.port or free_port(a.host)
+    import logging                                         # Windows prints a harmless traceback whenever a browser tab closes its connection
+    logging.getLogger("asyncio").addFilter(lambda r: "_call_connection_lost" not in r.getMessage())
     if not a.no_browser:
         threading.Timer(1.2, lambda: webbrowser.open(f"http://{a.host}:{port}")).start()
     print(f"AniSub {__version__}: open http://{a.host}:{port} in your browser (Ctrl+C to stop)")
