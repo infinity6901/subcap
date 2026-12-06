@@ -42,8 +42,14 @@ echo ok> .venv\.ok
 
 where nvidia-smi >nul 2>nul
 if not errorlevel 1 (
-  echo NVIDIA card found: checking the GPU libraries...
-  .venv\Scripts\python -m pip install -q -r requirements-gpu.txt || echo The GPU libraries could not be installed; AniSub will use the processor.
+  if defined ANISUB_NO_GPU_INSTALL (
+    echo NVIDIA card found, GPU libraries skipped ^(ANISUB_NO_GPU_INSTALL is set^).
+  ) else (
+    echo NVIDIA card found: checking the GPU libraries. The first time this downloads about 1 GB and can take 10 to 30 minutes
+    echo on a slow connection; the progress is shown below. Later starts skip it.
+    .venv\Scripts\python -m pip install --progress-bar on -r requirements-gpu.txt
+    if errorlevel 1 echo The GPU libraries could not be installed; AniSub will use the processor.
+  )
 )
 
 .venv\Scripts\python -m anisub.server
