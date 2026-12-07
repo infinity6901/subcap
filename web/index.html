@@ -37,8 +37,8 @@ textarea{min-height:70px;resize:vertical}
 .st{font-size:12px;min-width:84px;text-align:right}.st.done{color:var(--ok)}.st.error{color:var(--bad)}.st.cancelled,.st.review{color:var(--warn)}
 .msg{font-size:12.5px;color:var(--mute)}.err{color:var(--bad)}
 #editor{display:none}#editor.on{display:block}
-.ed{display:grid;grid-template-columns:minmax(320px,5fr) 7fr;gap:16px;align-items:start}@media (max-width:900px){.ed{grid-template-columns:1fr}}
-.player{position:sticky;top:70px}video{width:100%;background:#000;border-radius:10px;max-height:56vh}
+.ed{display:grid;grid-template-columns:minmax(320px,5fr) 7fr;gap:16px;align-items:start}@media (max-width:900px){.ed{grid-template-columns:1fr}.player{position:static;max-height:none;overflow:visible}}
+.player{position:sticky;top:70px;max-height:calc(100vh - 90px);overflow:auto}video{width:100%;background:#000;border-radius:10px;max-height:56vh}
 .over-sub{margin-top:8px;min-height:64px;padding:8px 10px;border-radius:8px;background:#000;color:#fff;text-align:center}
 .over-sub .en{font-size:17px;font-weight:600}.over-sub .ja{font-size:13px;color:#ffe28a}
 .tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}.tools select,.tools input{width:auto}
@@ -51,8 +51,8 @@ textarea{min-height:70px;resize:vertical}
 @media (max-width:900px){.cue{grid-template-columns:1fr 1fr 1fr}.cue textarea{grid-column:1/-1;height:62px}.cue .x{flex-direction:row;grid-column:1/-1}}
 dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);max-width:520px;width:calc(100% - 24px);padding:20px}
 dialog::backdrop{background:#0007}
-.nm{display:grid;grid-template-columns:auto 90px 1fr;gap:6px 8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
-.nm .ctx{grid-column:1/-1;font-size:13px;color:var(--mute,#667);line-height:1.4}.nm .ctx mark{background:var(--hl);color:inherit;padding:0 2px;border-radius:3px}
+.nm{display:grid;grid-template-columns:auto 1fr;gap:6px 8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}#nameRows{max-height:42vh;overflow:auto}
+.nm .ctx{grid-column:1/-1;display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mute,#667);line-height:1.4}.nm .ctx mark{background:var(--hl);color:inherit;padding:0 2px;border-radius:3px}
 .nm .ja{font-weight:600;font-size:15px}.nm input{padding:5px 8px}.nm .acts{display:flex;gap:4px}.nm .acts button{padding:2px 9px}
 .row{display:flex;gap:10px}.row>*{flex:1}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:9px;display:none;z-index:20;max-width:90vw}
@@ -89,7 +89,7 @@ dialog::backdrop{background:#0007}
           <label><input type="radio" name="translator" value="offline"><span>Offline (free)</span></label>
         </div>
         <div class="hint" id="trHint"></div>
-        <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="review" checked> Stop after listening so I can check the names before translating</label>
+        <div id="reviewRow" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="review" checked style="width:auto;flex:none"><span id="reviewTxt">Stop after listening so I can check the names before translating</span></div>
         <details style="margin-top:10px"><summary class="hint" style="cursor:pointer">Names and notes (helps the AI)</summary>
           <label>Glossary, one per line: <code>日本語 = English</code></label>
           <textarea id="glossary" placeholder="田中 = Tanaka&#10;魔王 = Demon King"></textarea>
@@ -194,7 +194,13 @@ function hint() {
     off ? ("Whisper's own English with the " + (ST ? ST.offline_model.split('/').pop() : '') + " model (change it in Settings): free and private, rougher on slang and tone.") :
           (ST && ST.settings.ai_ready ? 'Natural English that keeps names and tone steady.' : 'Needs an AI key: open Settings. Or pick Offline.');
 }
-document.querySelectorAll('input[name=translator],input[name=mode]').forEach(e => e.onchange = hint);
+function reviewState() {
+  const ok = document.querySelector('input[name=translator]:checked').value === 'ai' && document.querySelector('input[name=mode]:checked').value !== 'ja';
+  $('#review').disabled = !ok; $('#reviewRow').style.opacity = ok ? 1 : .5;
+  $('#reviewTxt').textContent = ok ? 'Stop after listening so I can check the names before translating' : 'Name check: only when the English comes from AI (the offline English does not use a names list)';
+}
+document.querySelectorAll('input[name=translator],input[name=mode]').forEach(e => e.onchange = () => { hint(); reviewState(); });
+reviewState();
 
 // ---- new episode
 let picked = null;
@@ -210,7 +216,7 @@ $('#start').onclick = async () => {
   if (picked) fd.append('file', picked); else fd.append('path', $('#path').value);
   fd.append('mode', document.querySelector('input[name=mode]:checked').value);
   fd.append('translator', document.querySelector('input[name=translator]:checked').value);
-  fd.append('review', $('#review').checked ? '1' : '0'); fd.append('glossary', $('#glossary').value); fd.append('notes', $('#notes').value); fd.append('track', $('#track').value);
+  fd.append('review', $('#review').checked && !$('#review').disabled ? '1' : '0'); fd.append('glossary', $('#glossary').value); fd.append('notes', $('#notes').value); fd.append('track', $('#track').value);
   fd.append('keep_honorifics', ST.settings.keep_honorifics ? '1' : '0');
   $('#start').disabled = true; $('#startMsg').textContent = picked ? 'Sending the file…' : '';
   try { const job = await j('/api/jobs', { method: 'POST', body: fd }); picked = null; pick(null); $('#path').value = ''; await refresh(); toast('Started: ' + job.name); }
@@ -260,26 +266,26 @@ function setGloss(ja, en) {
   if (!en.trim()) { if (i >= 0) lines.splice(i, 1); } else if (i >= 0) lines[i] = ja + ' = ' + en.trim(); else lines.push(ja + ' = ' + en.trim());
   $('#rtGloss').value = lines.join('\n');
 }
-function playHit(n, k) {
-  const h = nameList[n].hits[k % nameList[n].hits.length]; if (!h) return;
-  vid.currentTime = Math.max(0, h.start - 0.6); stopAt = h.end + 0.4; vid.play().catch(() => {});
+function playAt(h) {
+  vid.currentTime = Math.max(0, h.start - 4); stopAt = h.end + 1.5; vid.play().catch(() => {});     // a few seconds before, so the line before it is heard too
   vid.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
+const stamp = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
 function drawNames(list) {
   nameList = list.filter(n => n.hits && n.hits.length); const box = $('#nameRows');
-  box.innerHTML = nameList.length ? '<div class="hint" style="margin:6px 0">Press ▶ to hear a name in the episode and read the line it is in. Type the English spelling you want (empty = leave it out).</div>' : '';
-  nameList.forEach((n, i) => {
-    const row = document.createElement('div'); row.className = 'nm'; row.dataset.k = 0;
-    const cur = glossLine(n.ja); const en = cur ? cur.split(/[=＝]/).slice(1).join('=').trim() : (n.en || '');
-    row.innerHTML = `<span class="acts"><button class="small" data-play title="Play where it is said">▶</button><button class="small" data-next title="Another place it appears" ${n.hits.length < 2 ? 'disabled' : ''}>↻</button></span>` +
-      `<span class="ja">${esc(n.ja)} <span class="msg">×${n.count}</span></span><input type="text" value="${esc(en)}" placeholder="English spelling">` +
-      `<div class="ctx"></div>`;
-    const ctx = row.querySelector('.ctx'), show = () => { const h = n.hits[row.dataset.k % n.hits.length]; ctx.innerHTML = '“' + esc(h.text).split(esc(n.ja)).join('<mark>' + esc(n.ja) + '</mark>') + '” <span class="msg">' + Math.floor(h.start / 60) + ':' + String(Math.floor(h.start % 60)).padStart(2, '0') + ' · ' + (+row.dataset.k % n.hits.length + 1) + '/' + n.hits.length + '</span>'; };
-    show();
-    row.querySelector('[data-play]').onclick = () => playHit(i, +row.dataset.k);
-    row.querySelector('[data-next]').onclick = () => { row.dataset.k = (+row.dataset.k + 1) % n.hits.length; show(); playHit(i, +row.dataset.k); };
-    row.querySelector('input').oninput = e => setGloss(n.ja, e.target.value);
-    box.appendChild(row);
+  box.innerHTML = nameList.length ? '<div class="hint" style="margin:6px 0">Press ▶ beside a line to hear it (it starts a few seconds earlier). Type the English spelling you want (empty = leave it out).</div>' : '';
+  nameList.forEach(n => {
+    const blk = document.createElement('div'); blk.className = 'nm';
+    const cur = glossLine(n.ja), en = cur ? cur.split(/[=＝]/).slice(1).join('=').trim() : (n.en || '');
+    blk.innerHTML = `<span class="ja">${esc(n.ja)} <span class="msg">×${n.count}</span></span><input type="text" value="${esc(en)}" placeholder="English spelling">`;
+    blk.querySelector('input').oninput = e => setGloss(n.ja, e.target.value);
+    n.hits.forEach(h => {
+      const r = document.createElement('div'); r.className = 'ctx';
+      r.innerHTML = `<button class="small" title="Play this one">▶</button><span>“${esc(h.text).split(esc(n.ja)).join('<mark>' + esc(n.ja) + '</mark>')}” <span class="msg">${stamp(h.start)}</span></span>`;
+      r.querySelector('button').onclick = () => playAt(h);
+      blk.appendChild(r);
+    });
+    box.appendChild(blk);
   });
 }
 function setEdMsg(job) {
