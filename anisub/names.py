@@ -14,8 +14,8 @@ _NOT_NAMES = {"お", "ご", "み", "こ", "そ", "あ", "どな", "だれ", "誰
 
 
 def find(cues: list[dict], min_count: int = 2, limit: int = 40) -> list[dict]:
-    """Candidates, most frequent first: [{"ja", "count", "example"}]."""
-    seen, example = Counter(), {}
+    """Candidates, most frequent first: [{"ja", "count", "example", "hits": [{"start", "end", "text"}]}]."""
+    seen, example, hits = Counter(), {}, {}
     for c in cues:
         text = c.get("ja") or ""
         found = {m.group(1) for m in _PERSON.finditer(text)} | set(_KATAKANA.findall(text))
@@ -24,7 +24,9 @@ def find(cues: list[dict], min_count: int = 2, limit: int = 40) -> list[dict]:
                 continue
             seen[w] += 1
             example.setdefault(w, text)
-    out = [{"ja": w, "count": n, "example": example[w]} for w, n in seen.most_common() if n >= min_count]
+            if len(hits.setdefault(w, [])) < 6 and "start" in c:       # where it is said, so a person can listen to it
+                hits[w].append({"start": c["start"], "end": c.get("end", c["start"] + 2), "text": text})
+    out = [{"ja": w, "count": n, "example": example[w], "hits": hits[w]} for w, n in seen.most_common() if n >= min_count]
     return out[:limit]
 
 

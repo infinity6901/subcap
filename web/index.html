@@ -51,6 +51,9 @@ textarea{min-height:70px;resize:vertical}
 @media (max-width:900px){.cue{grid-template-columns:1fr 1fr 1fr}.cue textarea{grid-column:1/-1;height:62px}.cue .x{flex-direction:row;grid-column:1/-1}}
 dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);max-width:520px;width:calc(100% - 24px);padding:20px}
 dialog::backdrop{background:#0007}
+.nm{display:grid;grid-template-columns:auto 90px 1fr;gap:6px 8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+.nm .ctx{grid-column:1/-1;font-size:13px;color:var(--mute,#667);line-height:1.4}.nm .ctx mark{background:var(--hl);color:inherit;padding:0 2px;border-radius:3px}
+.nm .ja{font-weight:600;font-size:15px}.nm input{padding:5px 8px}.nm .acts{display:flex;gap:4px}.nm .acts button{padding:2px 9px}
 .row{display:flex;gap:10px}.row>*{flex:1}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:9px;display:none;z-index:20;max-width:90vw}
 </style>
@@ -120,7 +123,8 @@ dialog::backdrop{background:#0007}
         <details id="rtBox"><summary class="hint" style="cursor:pointer" id="rtSum">Translate again</summary>
           <div class="row"><div><label>Mode</label><select id="rtMode"><option value="both">Both</option><option value="en">English</option><option value="ja">Japanese</option></select></div>
           <div><label>English from</label><select id="rtTr"><option value="ai">AI</option><option value="offline">Offline</option></select></div></div>
-          <label>Glossary</label><textarea id="rtGloss" placeholder="田中 = Tanaka"></textarea>
+          <div id="nameRows"></div>
+          <label>Glossary (the list above edits this; add or fix lines here too)</label><textarea id="rtGloss" placeholder="田中 = Tanaka"></textarea>
           <div style="margin-top:6px"><button class="small" id="rtNames" title="Looks through the Japanese for names and fills in a suggested English spelling for each">Find the names for me</button> <span class="hint" id="rtNamesMsg">Can't read Japanese? This lists the names it heard, with a spelling to check.</span></div>
           <div style="margin-top:8px"><button class="small" id="rtGo">Translate again</button></div>
         </details>
@@ -244,12 +248,45 @@ async function openEd(id) {
   setEdMsg(job);
   drawCues(); $('#editor').scrollIntoView({ behavior: 'smooth' });
 }
+// ---- names to check: each with the line it comes from and a button that plays it ----
+let namesFor = '', nameList = [], stopAt = null;
+const vid = $('#vid');
+vid.addEventListener('timeupdate', () => { if (stopAt !== null && vid.currentTime >= stopAt) { vid.pause(); stopAt = null; } });
+function glossLine(ja) { return $('#rtGloss').value.split('\n').find(l => l.trim().startsWith(ja + ' =') || l.trim().startsWith(ja + '=')); }
+function setGloss(ja, en) {
+  const lines = $('#rtGloss').value.split('\n').filter(l => l.trim()), i = lines.findIndex(l => l.trim().replace(/\s*[=＝].*/, '') === ja);
+  if (!en.trim()) { if (i >= 0) lines.splice(i, 1); } else if (i >= 0) lines[i] = ja + ' = ' + en.trim(); else lines.push(ja + ' = ' + en.trim());
+  $('#rtGloss').value = lines.join('\n');
+}
+function playHit(n, k) {
+  const h = nameList[n].hits[k % nameList[n].hits.length]; if (!h) return;
+  vid.currentTime = Math.max(0, h.start - 0.6); stopAt = h.end + 0.4; vid.play().catch(() => {});
+  vid.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function drawNames(list) {
+  nameList = list.filter(n => n.hits && n.hits.length); const box = $('#nameRows');
+  box.innerHTML = nameList.length ? '<div class="hint" style="margin:6px 0">Press ▶ to hear a name in the episode and read the line it is in. Type the English spelling you want (empty = leave it out).</div>' : '';
+  nameList.forEach((n, i) => {
+    const row = document.createElement('div'); row.className = 'nm'; row.dataset.k = 0;
+    const cur = glossLine(n.ja); const en = cur ? cur.split(/[=＝]/).slice(1).join('=').trim() : (n.en || '');
+    row.innerHTML = `<span class="acts"><button class="small" data-play title="Play where it is said">▶</button><button class="small" data-next title="Another place it appears" ${n.hits.length < 2 ? 'disabled' : ''}>↻</button></span>` +
+      `<span class="ja">${esc(n.ja)} <span class="msg">×${n.count}</span></span><input type="text" value="${esc(en)}" placeholder="English spelling">` +
+      `<div class="ctx"></div>`;
+    const ctx = row.querySelector('.ctx'), show = () => { const h = n.hits[row.dataset.k % n.hits.length]; ctx.innerHTML = '“' + esc(h.text).split(esc(n.ja)).join('<mark>' + esc(n.ja) + '</mark>') + '” <span class="msg">' + Math.floor(h.start / 60) + ':' + String(Math.floor(h.start % 60)).padStart(2, '0') + ' · ' + (+row.dataset.k % n.hits.length + 1) + '/' + n.hits.length + '</span>'; };
+    show();
+    row.querySelector('[data-play]').onclick = () => playHit(i, +row.dataset.k);
+    row.querySelector('[data-next]').onclick = () => { row.dataset.k = (+row.dataset.k + 1) % n.hits.length; show(); playHit(i, +row.dataset.k); };
+    row.querySelector('input').oninput = e => setGloss(n.ja, e.target.value);
+    box.appendChild(row);
+  });
+}
 function setEdMsg(job) {
   const run = job.status === 'running' || job.status === 'queued';
   $('#edMsg').textContent = run ? ({ audio: 'Reading the file', listen: 'Listening', translate: 'Translating', waiting: 'Waiting' }[job.stage] || job.stage) + ' ' + Math.round(job.progress * 100) + '% — lines appear as they are heard; editing opens when it is done' : (job.status === 'done' ? '' : (job.message || job.status));
   $('#save').disabled = run;
   const rv = job.status === 'review'; $('#rtGo').textContent = rv ? 'Continue to translation' : 'Translate again'; $('#rtSum').textContent = rv ? 'Check the names, then continue' : 'Translate again';
-  if (rv && !$('#rtBox').open) { $('#rtBox').open = true; $('#rtGloss').value = job.options.glossary || ''; }
+  if (rv && namesFor !== job.id) { namesFor = job.id; $('#rtBox').open = true; $('#rtGloss').value = job.options.glossary || ''; drawNames(job.names || []); }
+  if (!rv && namesFor === job.id) namesFor = '';
   const left = !run && job.listened && job.pending > 0;
   $('#resumeBtn').style.display = left ? '' : 'none'; $('#resumeBtn').textContent = 'Resume translating (' + job.pending + ' lines left)';
   if (left && job.status === 'done') $('#edMsg').textContent = job.pending + ' lines have no English yet.';
@@ -346,7 +383,7 @@ $('#rtNames').onclick = async () => {
   try {
     const r = await j(`/api/jobs/${jobId}/names`, { method: 'POST' });
     const have = $('#rtGloss').value, add = r.names.filter(n => n.en && !have.includes(n.ja)).map(n => `${n.ja} = ${n.en}`);
-    $('#rtGloss').value = (have.trim() ? have.trim() + '\n' : '') + add.join('\n');
+    $('#rtGloss').value = (have.trim() ? have.trim() + '\n' : '') + add.join('\n'); drawNames(r.names);
     msg.textContent = add.length ? `Added ${add.length}. Fix any spelling that looks wrong, then press Translate again.` : 'No new names found.';
   } catch (e) { msg.textContent = 'Could not look: ' + e.message; }
 };

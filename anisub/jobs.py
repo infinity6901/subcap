@@ -322,6 +322,7 @@ def _pause_for_names(jid: str, cu: list[dict], settings: dict, opts: dict) -> No
         if j:
             j["options"] = {**j["options"], "glossary": glossary.strip()}
     _bump(jid, pending=0)
+    _set(jid, names=[{**n, "en": n.get("en", "")} for n in found])
     _set(jid, status="review", stage="review", progress=STAGES["translate"][0],
          message="Japanese is ready. Check the names below (the English spelling on the right), fix any, then press Continue.")
 
