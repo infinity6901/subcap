@@ -67,7 +67,11 @@ def _system(opts: dict) -> str:
 
 
 def _chat(settings: dict, system: str, user: str, timeout: float = 120.0, tries: int = 4) -> str:
-    pacer.wait(settings.get("ai_rpm", 12))
+    local = config.is_local(settings.get("base_url"))
+    if local:                                           # a model on this computer has no quota; it only needs time
+        timeout = max(timeout, 900.0)
+    else:
+        pacer.wait(settings.get("ai_rpm", 12))
     base = (settings.get("base_url") or "").rstrip("/")
     if not base or not config.ai_ready(settings):
         raise TranslateError("No AI service is set up. Open Settings and add a key, or choose the offline translation.")

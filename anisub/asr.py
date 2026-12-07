@@ -110,6 +110,12 @@ class Engine:
                 model = "deepdml/faster-whisper-large-v3-turbo-ct2" if dev == "cuda" else "small"
         return model, dev, ("int8_float16" if dev == "cuda" else "int8")
 
+    def unload(self) -> None:
+        """Let go of the speech model, so the video card's memory is free for the translation model that comes next."""
+        with self._lock:
+            self._model, self._key = None, None
+        import gc; gc.collect()
+
     def _fit(self, model: str, dev: str) -> str:
         """The wanted model, or the next smaller one when it is known not to fit the video card."""
         while dev == "cuda" and model in self._too_big and model in SMALLER:

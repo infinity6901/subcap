@@ -131,3 +131,9 @@ def test_running_out_of_memory_part_way_restarts_smaller(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
     out = asr.Engine().transcribe(wav(tmp_path / "a.wav"), "translate", lambda f, m="": None, {"device": "cuda", "offline_model": "large-v3"})
     assert tried == ["large-v3", "medium"] and out[0]["text"] == "ok"
+
+
+def test_unload_lets_go_of_the_model(tmp_path, monkeypatch):
+    e = asr.Engine(); e._model, e._key = object(), ("medium", "cuda")
+    e.unload()
+    assert e._model is None and e._key is None

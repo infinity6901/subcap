@@ -14,6 +14,9 @@ class FakeEngine:
     def __init__(self):
         self.calls, self.gate, self.heard = [], None, threading.Event()
         self.gate_tr, self.heard_tr = None, threading.Event()
+    def unload(self):
+        self.unloaded = getattr(self, 'unloaded', 0) + 1
+
     def transcribe(self, audio, task="transcribe", progress=lambda f, m="": None, settings=None, on_segments=None):
         assert Path(audio).exists()
         self.calls.append(task)
@@ -400,3 +403,9 @@ def test_a_local_ai_server_needs_no_key(env, video):
     s = config.load(); s["api_key"] = ""
     assert s["base_url"] == "http://localhost:11434/v1" and config.ai_ready(s)
     assert not config.ai_ready({**s, "base_url": "https://api.example.com/v1"})
+
+
+def test_the_listening_model_is_let_go_before_the_ai_translates(env, video):
+    c, eng, _ = env
+    wait(c, start(c, video, mode="both", translator="ai"))
+    assert getattr(eng, "unloaded", 0) == 1

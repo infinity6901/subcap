@@ -125,7 +125,8 @@ def test_clean_tightens_every_line():
     assert (out[0]["start"], out[0]["end"]) == (5.0, 5.4)
 
 
-def test_requests_are_paced_and_slow_down_further_after_an_overload(ai):
+def test_requests_are_paced_and_slow_down_further_after_an_overload(ai, monkeypatch):
+    monkeypatch.setattr(translate.config, "is_local", lambda url: False)     # the fake service is on this computer; pacing is for remote ones
     clock = {"t": 1000.0}; slept = []
     translate._now = lambda: clock["t"]
     translate._sleep = lambda s: (slept.append(round(s, 2)), clock.__setitem__("t", clock["t"] + s))

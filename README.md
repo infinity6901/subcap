@@ -65,3 +65,10 @@ MIT licence.
 * For a fully local AI translation, run [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai), then in
   Settings pick it as the AI service. No key is needed for a service on this computer. Whisper unloads before the next
   step, but a large model still needs enough memory of its own; on a 4 GB card, prefer the offline translation.
+
+### Two steps: listen, then translate
+
+With the AI path, AniSub first listens (the speech model writes the Japanese), then lets go of the speech model so the
+video card is free, and only then sends the Japanese to the translation model. Pointing the AI service at a model on this
+computer (Ollama or LM Studio) therefore lets you use a translation model of your own choosing, one step at a time.
+Local services are not rate-limited and may take up to 15 minutes per batch.
