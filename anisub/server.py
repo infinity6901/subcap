@@ -87,7 +87,7 @@ async def new_job(request: Request, file: UploadFile | None = File(None), path: 
         raise HTTPException(400, f"The offline English model ({off}) cannot translate: turbo, distil, Kotoba and English-only models were trained without it. Pick another in Settings.")
     opts = {"mode": mode, "translator": translator, "glossary": glossary, "notes": notes, "track": track,
             "keep_honorifics": keep_honorifics not in ("0", "false", ""), "max_chars": int(max_chars) if max_chars.isdigit() else None}
-    if mode in ("en", "both") and translator == "ai" and not config.load().get("api_key"):
+    if mode in ("en", "both") and translator == "ai" and not config.ai_ready():
         raise HTTPException(400, "Add an AI key in Settings first, or choose the offline translation.")
     if file is not None and file.filename:
         ext = Path(file.filename).suffix.lower()
@@ -142,7 +142,7 @@ async def put_cues(jid: str, request: Request):
 async def retranslate(jid: str, request: Request):
     _job(jid)
     body = await request.json()
-    if body.get("translator", "ai") == "ai" and body.get("mode", "both") != "ja" and not config.load().get("api_key"):
+    if body.get("translator", "ai") == "ai" and body.get("mode", "both") != "ja" and not config.ai_ready():
         raise HTTPException(400, "Add an AI key in Settings first, or choose the offline translation.")
     off = asr.Engine.pick(config.load(), "translate")[0]
     if body.get("translator") == "offline" and body.get("mode", "both") != "ja" and not asr.can_translate(off):
@@ -157,7 +157,7 @@ async def retranslate(jid: str, request: Request):
 def resume(jid: str):
     """Carry on translating from where a stopped job left off (the lines already translated are kept)."""
     j = _job(jid)
-    if j["translator"] == "ai" and not config.load().get("api_key"):
+    if j["translator"] == "ai" and not config.ai_ready():
         raise HTTPException(400, "Add an AI key in Settings first, or choose the offline translation.")
     r = jobs.resume(jid)
     if r is None:

@@ -57,3 +57,11 @@ python -m pytest
 - A job at a time; the speech model uses the whole video card.
 
 MIT licence.
+
+## Small video cards and fully local use
+
+* If a speech model does not fit your video card's memory (for example Large v3 on 4 GB), AniSub steps down to the next
+  smaller one (Large → Medium → Small) by itself, even part-way through an episode, and remembers it.
+* For a fully local AI translation, run [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai), then in
+  Settings pick it as the AI service. No key is needed for a service on this computer. Whisper unloads before the next
+  step, but a large model still needs enough memory of its own; on a 4 GB card, prefer the offline translation.

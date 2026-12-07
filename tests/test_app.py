@@ -121,7 +121,7 @@ def test_offline_both_listens_twice_and_lays_english_over_the_japanese_by_time(e
 
 def test_ai_mode_without_a_key_is_refused_up_front(env, video):
     c, _, _ = env
-    config.save({"provider": "custom"}); (config.SETTINGS_FILE).write_text(json.dumps({**config.load(), "api_key": ""}))
+    config.save({"provider": "custom"}); (config.SETTINGS_FILE).write_text(json.dumps({**config.load(), "api_key": "", "base_url": "https://ai.example.com/v1"}))
     r = c.post("/api/jobs", data={"path": str(video), "mode": "both", "translator": "ai"})
     assert r.status_code == 400 and "key" in r.json()["detail"]
     assert c.post("/api/jobs", data={"path": str(video), "mode": "ja"}).status_code == 200      # Japanese only needs none
@@ -390,3 +390,13 @@ def test_english_only_offline_also_shows_lines_as_they_come(env, video):
     assert j["status"] == "running" and [(x["ja"], x["en"]) for x in j["cues"]] == [("", "Hello there.")]
     eng.gate_tr.set()
     assert len(wait(c, jid)["cues"]) == 2
+
+
+def test_a_local_ai_server_needs_no_key(env, video):
+    c, _, ai = env
+    assert config.is_local("http://localhost:11434/v1") and config.is_local("http://127.0.0.1:1234/v1")
+    assert not config.is_local("https://localhost.evil.com/v1")
+    config.save({"provider": "ollama"})
+    s = config.load(); s["api_key"] = ""
+    assert s["base_url"] == "http://localhost:11434/v1" and config.ai_ready(s)
+    assert not config.ai_ready({**s, "base_url": "https://api.example.com/v1"})

@@ -1,5 +1,5 @@
 """Where things live and the settings the person can change. Nothing here touches the network."""
-import json, os, sys, threading
+import json, os, re, sys, threading
 from pathlib import Path
 
 
@@ -20,8 +20,20 @@ PRESETS = {                                          # AI services that speak th
     "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
     "openai": ("https://api.openai.com/v1", "gpt-4o-mini"),
     "openrouter": ("https://openrouter.ai/api/v1", "google/gemini-2.5-flash"),
+    "ollama": ("http://localhost:11434/v1", ""),           # a model running on this computer; no key needed
+    "lmstudio": ("http://localhost:1234/v1", ""),
     "custom": ("", ""),
 }
+
+
+def is_local(url: str) -> bool:
+    return bool(re.match(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:|/|$)", (url or "").strip(), re.I))
+
+
+def ai_ready(s: dict | None = None) -> bool:
+    """An AI service is set up: an address, and a key unless the service runs on this computer."""
+    s = s or load()
+    return bool((s.get("base_url") or "").strip() and (s.get("api_key") or is_local(s.get("base_url"))))
 
 DEFAULTS = {
     "provider": "gemini", "base_url": PRESETS["gemini"][0], "ai_model": PRESETS["gemini"][1], "api_key": "",
@@ -76,5 +88,6 @@ def save(new: dict) -> dict:
 def public(s: dict | None = None) -> dict:
     s = dict(s or load())
     s["has_key"] = bool(s.get("api_key"))
+    s["ai_ready"] = ai_ready(s)
     s["api_key"] = ""
     return s

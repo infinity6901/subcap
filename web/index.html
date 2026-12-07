@@ -136,7 +136,7 @@ dialog::backdrop{background:#0007}
 <dialog id="dlg">
   <h2>Settings</h2>
   <label>AI service (translates Japanese to English)</label>
-  <select id="sProv"><option value="gemini">Google Gemini (free tier available)</option><option value="openai">OpenAI</option><option value="openrouter">OpenRouter</option><option value="custom">Other (OpenAI-compatible address)</option></select>
+  <select id="sProv"><option value="gemini">Google Gemini (free tier available)</option><option value="openai">OpenAI</option><option value="openrouter">OpenRouter</option><option value="ollama">Ollama on this computer (no key)</option><option value="lmstudio">LM Studio on this computer (no key)</option><option value="custom">Other (OpenAI-compatible address)</option></select>
   <label>Key</label><input type="password" id="sKey" autocomplete="off" placeholder="paste a key; leave empty to keep the saved one">
   <div class="row"><div><label>Address</label><input type="text" id="sBase"></div><div><label>Model</label><input type="text" id="sAi"></div></div>
   <label>Speech model (what listens to the episode)</label><input type="text" id="sAsr" list="asrList" placeholder="automatic">
@@ -175,7 +175,7 @@ async function status() {
   if (!ST.ffmpeg && ST.ffmpeg_busy) setTimeout(status, 1500);
   c.push(`<span class="chip">${ST.device === 'cuda' ? 'video card' : 'processor'}</span>`);
   c.push(`<span class="chip" title="speech model">${esc(ST.model.split('/').pop())}</span>`);
-  c.push(`<span class="chip ${ST.settings.has_key ? '' : 'bad'}">${ST.settings.has_key ? 'AI key set' : 'no AI key'}</span>`);
+  c.push(`<span class="chip ${ST.settings.ai_ready ? '' : 'bad'}">${ST.settings.ai_ready ? (ST.settings.has_key ? 'AI key set' : 'local AI') : 'no AI key'}</span>`);
   $('#chips').innerHTML = c.join('');
   hint();
 }
@@ -184,7 +184,7 @@ function hint() {
   const mode = document.querySelector('input[name=mode]:checked').value;
   $('#trHint').textContent = mode === 'ja' ? 'Japanese only: no translation needed.' :
     off ? ("Whisper's own English with the " + (ST ? ST.offline_model.split('/').pop() : '') + " model (change it in Settings): free and private, rougher on slang and tone.") :
-          (ST && ST.settings.has_key ? 'Natural English that keeps names and tone steady.' : 'Needs an AI key: open Settings. Or pick Offline.');
+          (ST && ST.settings.ai_ready ? 'Natural English that keeps names and tone steady.' : 'Needs an AI key: open Settings. Or pick Offline.');
 }
 document.querySelectorAll('input[name=translator],input[name=mode]').forEach(e => e.onchange = hint);
 

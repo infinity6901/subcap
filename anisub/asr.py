@@ -13,7 +13,7 @@ MODEL_CHOICES = {
     "auto": "Automatic (large on a video card, small on the processor)",
     "kotoba-tech/kotoba-whisper-v2.0-faster": "Kotoba Whisper v2 (made for Japanese, ~1.5 GB)",
     "deepdml/faster-whisper-large-v3-turbo-ct2": "Large v3 turbo (accurate, ~1.6 GB)",
-    "large-v3": "Large v3 (most accurate, ~3 GB, needs a 6 GB+ card)",
+    "large-v3": "Large v3 (most accurate, ~3 GB; steps down to Medium if the card is too small)",
     "medium": "Medium (~1.5 GB)",
     "small": "Small (fast, ~0.5 GB)",
 }
@@ -38,7 +38,7 @@ def read_wav(path: Path):
 TRANSLATE_CHOICES = {
     "auto": "Automatic (Medium on a video card, Small on the processor)",
     "medium": "Medium (~1.5 GB, a good balance)",
-    "large-v3": "Large v3 (best, ~3 GB, wants a 6 GB+ card)",
+    "large-v3": "Large v3 (best, ~3 GB; steps down to Medium if the card is too small)",
     "large-v2": "Large v2 (~3 GB, often steadier than v3 for translation)",
     "small": "Small (fast, rougher, ~0.5 GB)",
     "base": "Base (very fast, rough)",
@@ -71,10 +71,21 @@ def snap(seg: dict, regions: list[tuple[float, float]], slack: float = 0.15) -> 
     return {**seg, "start": start, "end": end} if end - start >= 0.2 else seg
 
 
+# When a model does not fit in the video card's memory, the next smaller one is used instead (all of these can translate,
+# except the two Japanese-tuned ones, whose step down can listen but is only used for listening).
+SMALLER = {"large-v3": "medium", "large-v2": "medium", "medium": "small",
+           "kotoba-tech/kotoba-whisper-v2.0-faster": "small", "deepdml/faster-whisper-large-v3-turbo-ct2": "small"}
+
+
+def out_of_memory(e: BaseException) -> bool:
+    return isinstance(e, MemoryError) or "out of memory" in str(e).lower() or "failed to allocate" in str(e).lower()
+
+
 class Engine:
     def __init__(self):
         self._model = None
         self._key = None
+        self._too_big: set[str] = set()                # models that did not fit this card; skipped from then on
         self._lock = threading.Lock()
 
     @staticmethod
@@ -99,24 +110,37 @@ class Engine:
                 model = "deepdml/faster-whisper-large-v3-turbo-ct2" if dev == "cuda" else "small"
         return model, dev, ("int8_float16" if dev == "cuda" else "int8")
 
+    def _fit(self, model: str, dev: str) -> str:
+        """The wanted model, or the next smaller one when it is known not to fit the video card."""
+        while dev == "cuda" and model in self._too_big and model in SMALLER:
+            model = SMALLER[model]
+        return model
+
     def _load(self, settings: dict, progress, task: str = "transcribe"):
         model, dev, compute = self.pick(settings, task)
+        model = self._fit(model, dev)
         if self._key == (model, dev):
             return self._model
         from faster_whisper import WhisperModel          # imported late: the page works without it installed
         if self._model is not None:                      # let go of the other model first: a 4 GB card cannot hold two
             self._model, self._key = None, None
             import gc; gc.collect()
-        progress(0.0, f"Loading the speech model ({model}) — the first time it is downloaded")
         config.MODELS.mkdir(parents=True, exist_ok=True)
-        try:
-            self._model = WhisperModel(model, device=dev, compute_type=compute, download_root=str(config.MODELS))
-        except Exception:
-            if dev != "cuda":
-                raise
-            progress(0.0, "The video card could not be used; trying the processor")
-            model, dev = ("small" if settings.get("asr_model", "auto") == "auto" else model), "cpu"
-            self._model = WhisperModel(model, device="cpu", compute_type="int8", download_root=str(config.MODELS))
+        while True:
+            progress(0.0, f"Loading the speech model ({model}) — the first time it is downloaded")
+            try:
+                self._model = WhisperModel(model, device=dev, compute_type=compute, download_root=str(config.MODELS))
+                break
+            except Exception as e:
+                if dev != "cuda":
+                    raise
+                if out_of_memory(e) and model in SMALLER:       # too big for this card: step down, not give up
+                    self._too_big.add(model)
+                    model = SMALLER[model]
+                    progress(0.0, f"That model does not fit the video card's memory; using {model} instead")
+                    continue
+                progress(0.0, "The video card could not be used; trying the processor")
+                model, dev, compute = ("small" if settings.get("asr_model", "auto") == "auto" else model), "cpu", "int8"
         self._key = (model, dev)
         return self._model
 
@@ -125,9 +149,23 @@ class Engine:
         """on_segments(list so far) is called after each line is heard, so the page can show them as they come."""
         settings = settings or config.load()
         with self._lock:
-            model = self._load(settings, progress, task)
             samples = read_wav(Path(audio))
             regions = speech_regions(samples)
+            while True:
+                model = self._load(settings, progress, task)
+                try:
+                    return self._run(model, samples, regions, task, progress, on_segments)
+                except Exception as e:
+                    shrink = SMALLER.get(self._key[0]) if self._key and self._key[1] == "cuda" else None
+                    if not (out_of_memory(e) and shrink):
+                        raise                                     # not a memory problem (or nothing smaller): a real error
+                    self._too_big.add(self._key[0])               # ran out part-way: drop it and start this pass again smaller
+                    self._model, self._key = None, None
+                    import gc; gc.collect()
+                    progress(0.0, f"The video card ran out of memory; starting again with {shrink}")
+
+    def _run(self, model, samples, regions, task, progress, on_segments) -> list[dict]:
+        if True:  # (body kept at this depth)
             words = bool(os.environ.get("ANISUB_WORD_TIMES"))      # word times are exact but crash the engine on some NVIDIA set-ups
             segments, info = model.transcribe(
                 samples, language="ja", task=task, beam_size=5, vad_filter=True,

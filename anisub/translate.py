@@ -6,6 +6,8 @@
 """
 import json, re, time, urllib.error, urllib.request
 
+from . import config
+
 
 class TranslateError(Exception):
     """Something the person can fix (a wrong key, no connection); the message says what. `transient` means "the service
@@ -67,12 +69,12 @@ def _system(opts: dict) -> str:
 def _chat(settings: dict, system: str, user: str, timeout: float = 120.0, tries: int = 4) -> str:
     pacer.wait(settings.get("ai_rpm", 12))
     base = (settings.get("base_url") or "").rstrip("/")
-    if not base or not settings.get("api_key"):
+    if not base or not config.ai_ready(settings):
         raise TranslateError("No AI service is set up. Open Settings and add a key, or choose the offline translation.")
     body = json.dumps({"model": settings.get("ai_model"), "temperature": 0.3,
                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}).encode()
     req = urllib.request.Request(base + "/chat/completions", data=body, method="POST",
-                                 headers={"Content-Type": "application/json", "Authorization": "Bearer " + settings["api_key"]})
+                                 headers={"Content-Type": "application/json", **({"Authorization": "Bearer " + settings["api_key"]} if settings.get("api_key") else {})})
     last = ""
     for attempt in range(tries):
         try:

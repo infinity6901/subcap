@@ -70,7 +70,7 @@ def test_a_refused_key_stops_at_once_with_a_clear_message(ai):
 
 def test_no_key_and_unknown_model_have_their_own_messages(ai):
     with pytest.raises(translate.TranslateError, match="No AI service"):
-        translate.translate_ai(cues(1), settings(ai, key=""))
+        translate.translate_ai(cues(1), {**settings(ai, key=""), "base_url": "https://ai.example.com/v1"})
     ai.script.append(lambda b: (404, {"error": "no model"}, {}))
     with pytest.raises(translate.TranslateError, match="does not know"):
         translate.translate_ai(cues(1), settings(ai))

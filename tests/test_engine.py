@@ -89,3 +89,45 @@ def test_switching_models_lets_go_of_the_first_one(monkeypatch, tmp_path):
     s = {"device": "cuda", "asr_model": "deepdml/faster-whisper-large-v3-turbo-ct2", "offline_model": "medium"}
     e.transcribe(a, "transcribe", settings=s); e.transcribe(a, "translate", settings=s); e.transcribe(a, "translate", settings=s)
     assert made == ["deepdml/faster-whisper-large-v3-turbo-ct2", "medium"] and alive == ["medium"]      # one in memory at a time, and no reload
+
+
+def test_a_model_too_big_for_the_card_steps_down(tmp_path, monkeypatch):
+    import sys, types
+    tried = []
+
+    class Model:
+        def __init__(self, name, **kw):
+            tried.append(name)
+            if name in ("large-v3",):
+                raise RuntimeError("CUDA failed with error out of memory")
+
+        def transcribe(self, *a, **k):
+            return iter([types.SimpleNamespace(start=0.0, end=1.0, text="x")]), types.SimpleNamespace(duration=1.0)
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
+    msgs = []
+    e = asr.Engine()
+    out = e.transcribe(wav(tmp_path / "a.wav"), "translate", lambda f, m="": msgs.append(m), {"device": "cuda", "offline_model": "large-v3"})
+    assert tried == ["large-v3", "medium"] and out[0]["text"] == "x" and any("does not fit" in m for m in msgs)
+    e.transcribe(wav(tmp_path / "a.wav"), "translate", lambda f, m="": None, {"device": "cuda", "offline_model": "large-v3"})
+    assert tried == ["large-v3", "medium"]             # remembered: not tried again
+
+
+def test_running_out_of_memory_part_way_restarts_smaller(tmp_path, monkeypatch):
+    import sys, types
+    tried = []
+
+    class Model:
+        def __init__(self, name, **kw):
+            self.name = name; tried.append(name)
+
+        def transcribe(self, *a, **k):
+            def gen():
+                if self.name == "large-v3":
+                    raise RuntimeError("CUDA out of memory")
+                yield types.SimpleNamespace(start=0.0, end=1.0, text="ok")
+            return gen(), types.SimpleNamespace(duration=1.0)
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
+    out = asr.Engine().transcribe(wav(tmp_path / "a.wav"), "translate", lambda f, m="": None, {"device": "cuda", "offline_model": "large-v3"})
+    assert tried == ["large-v3", "medium"] and out[0]["text"] == "ok"
