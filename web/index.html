@@ -34,7 +34,7 @@ textarea{min-height:70px;resize:vertical}
 .job:first-of-type{border-top:0}.job:hover{background:var(--soft)}
 .job .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bar{width:140px;height:6px;background:var(--soft);border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
-.st{font-size:12px;min-width:84px;text-align:right}.st.done{color:var(--ok)}.st.error{color:var(--bad)}.st.cancelled{color:var(--warn)}
+.st{font-size:12px;min-width:84px;text-align:right}.st.done{color:var(--ok)}.st.error{color:var(--bad)}.st.cancelled,.st.review{color:var(--warn)}
 .msg{font-size:12.5px;color:var(--mute)}.err{color:var(--bad)}
 #editor{display:none}#editor.on{display:block}
 .ed{display:grid;grid-template-columns:minmax(320px,5fr) 7fr;gap:16px;align-items:start}@media (max-width:900px){.ed{grid-template-columns:1fr}}
@@ -86,6 +86,7 @@ dialog::backdrop{background:#0007}
           <label><input type="radio" name="translator" value="offline"><span>Offline (free)</span></label>
         </div>
         <div class="hint" id="trHint"></div>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="review" checked> Stop after listening so I can check the names before translating</label>
         <details style="margin-top:10px"><summary class="hint" style="cursor:pointer">Names and notes (helps the AI)</summary>
           <label>Glossary, one per line: <code>日本語 = English</code></label>
           <textarea id="glossary" placeholder="田中 = Tanaka&#10;魔王 = Demon King"></textarea>
@@ -116,7 +117,7 @@ dialog::backdrop{background:#0007}
           <button class="small" id="expSoft" title="Subtitles as tracks you can switch on and off. Fast.">Subtitles as tracks (.mkv)</button>
           <button class="small" id="expBurn" title="Subtitles drawn on the picture. Slow.">Burn into picture</button>
         </div>
-        <details><summary class="hint" style="cursor:pointer">Translate again</summary>
+        <details id="rtBox"><summary class="hint" style="cursor:pointer" id="rtSum">Translate again</summary>
           <div class="row"><div><label>Mode</label><select id="rtMode"><option value="both">Both</option><option value="en">English</option><option value="ja">Japanese</option></select></div>
           <div><label>English from</label><select id="rtTr"><option value="ai">AI</option><option value="offline">Offline</option></select></div></div>
           <label>Glossary</label><textarea id="rtGloss" placeholder="田中 = Tanaka"></textarea>
@@ -203,7 +204,7 @@ $('#start').onclick = async () => {
   if (picked) fd.append('file', picked); else fd.append('path', $('#path').value);
   fd.append('mode', document.querySelector('input[name=mode]:checked').value);
   fd.append('translator', document.querySelector('input[name=translator]:checked').value);
-  fd.append('glossary', $('#glossary').value); fd.append('notes', $('#notes').value); fd.append('track', $('#track').value);
+  fd.append('review', $('#review').checked ? '1' : '0'); fd.append('glossary', $('#glossary').value); fd.append('notes', $('#notes').value); fd.append('track', $('#track').value);
   fd.append('keep_honorifics', ST.settings.keep_honorifics ? '1' : '0');
   $('#start').disabled = true; $('#startMsg').textContent = picked ? 'Sending the file…' : '';
   try { const job = await j('/api/jobs', { method: 'POST', body: fd }); picked = null; pick(null); $('#path').value = ''; await refresh(); toast('Started: ' + job.name); }
@@ -247,6 +248,8 @@ function setEdMsg(job) {
   const run = job.status === 'running' || job.status === 'queued';
   $('#edMsg').textContent = run ? ({ audio: 'Reading the file', listen: 'Listening', translate: 'Translating', waiting: 'Waiting' }[job.stage] || job.stage) + ' ' + Math.round(job.progress * 100) + '% — lines appear as they are heard; editing opens when it is done' : (job.status === 'done' ? '' : (job.message || job.status));
   $('#save').disabled = run;
+  const rv = job.status === 'review'; $('#rtGo').textContent = rv ? 'Continue to translation' : 'Translate again'; $('#rtSum').textContent = rv ? 'Check the names, then continue' : 'Translate again';
+  if (rv && !$('#rtBox').open) { $('#rtBox').open = true; $('#rtGloss').value = job.options.glossary || ''; }
   const left = !run && job.listened && job.pending > 0;
   $('#resumeBtn').style.display = left ? '' : 'none'; $('#resumeBtn').textContent = 'Resume translating (' + job.pending + ' lines left)';
   if (left && job.status === 'done') $('#edMsg').textContent = job.pending + ' lines have no English yet.';

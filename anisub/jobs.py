@@ -5,7 +5,7 @@ One worker thread does one job at a time, because the speech model uses the whol
 import json, queue, shutil, threading, time, uuid
 from pathlib import Path
 
-from . import asr, config, media, subs, translate
+from . import asr, config, media, names, subs, translate
 
 
 class Cancelled(Exception):
@@ -134,7 +134,7 @@ def create(source: Path, name: str, options: dict, uploaded: bool = False) -> di
         raise ValueError("translator must be ai or offline")
     job = {"id": uuid.uuid4().hex[:10], "name": name, "source": str(source), "uploaded": uploaded, "created": time.time(),
            "status": "queued", "stage": "waiting", "progress": 0.0, "message": "", "mode": mode, "translator": translator,
-           "options": {k: options.get(k) for k in ("glossary", "notes", "track", "keep_honorifics", "max_chars") if options.get(k) not in (None, "")},
+           "options": {k: options.get(k) for k in ("glossary", "notes", "track", "keep_honorifics", "max_chars", "review") if options.get(k) not in (None, "")},
            "duration": 0.0}
     if uploaded:                                      # the upload moves into the job's folder before anything can read it
         dst = _dir(job["id"]) / ("video" + source.suffix.lower())
@@ -287,6 +287,9 @@ def _run(jid: str, what: str) -> None:
         else:
             cu = _listen(jid, src, d, settings, opts, mode, translator)
             _set(jid, listened=True)
+            if opts.get("review") and mode != "ja" and translator == "ai" and any(c.get("ja") for c in cu):
+                _pause_for_names(jid, cu, settings, opts)       # stop here so the names can be checked before any translating
+                return
         if mode != "ja" and any(c.get("ja") for c in cu):
             cu = _translate(jid, cu, d, settings, opts, translator)
         save_cues(jid, cu)
@@ -300,6 +303,27 @@ def _run(jid: str, what: str) -> None:
         _set(jid, status="error", message=f"A part of the program is not installed ({e.name}). Run: pip install -r requirements.txt")
     except Exception as e:
         _set(jid, status="error", message=f"{type(e).__name__}: {e}")
+
+
+def _pause_for_names(jid: str, cu: list[dict], settings: dict, opts: dict) -> None:
+    """The Japanese is written. Find the names in it, put a suggested spelling for each into the glossary, and wait: the
+    person checks them and presses the button that carries on with the translation."""
+    _set(jid, stage="review", message="Finding the names")
+    try:
+        found = names.suggest(names.find(cu), settings)
+    except Exception:
+        found = []
+    have = opts.get("glossary") or ""
+    add = [f"{n['ja']} = {n['en']}" for n in found if n.get("en") and n["ja"] not in have]
+    glossary = (have.rstrip() + "\n" if have.strip() else "") + "\n".join(add)
+    save_cues(jid, cu)
+    with _lock:
+        j = _jobs.get(jid)
+        if j:
+            j["options"] = {**j["options"], "glossary": glossary.strip()}
+    _bump(jid, pending=0)
+    _set(jid, status="review", stage="review", progress=STAGES["translate"][0],
+         message="Japanese is ready. Check the names below (the English spelling on the right), fix any, then press Continue.")
 
 
 def _listen(jid, src, d, settings, opts, mode, translator) -> list[dict]:

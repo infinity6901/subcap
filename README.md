@@ -80,3 +80,9 @@ Local services are not rate-limited and may take up to 15 minutes per batch.
 * **Translating:** install [Ollama](https://ollama.com), then in Settings choose *Ollama on this computer*. It is filled in
   with `translategemma:4b` (Google's translation model, about 3 GB); AniSub downloads it for you on first use. Type any
   other Ollama model name in the Model box to use that instead; it is downloaded the same way.
+
+### Checking the names before translating
+
+By default AniSub stops after it has written the Japanese (AI translation only). It finds the names in it, puts a suggested
+English spelling for each into the glossary, and waits. Open the episode, check the spellings in the box, and press
+**Continue to translation**. Untick *Stop after listening…* on the new-episode card to run straight through.

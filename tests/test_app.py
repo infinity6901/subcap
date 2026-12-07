@@ -418,3 +418,26 @@ def test_names_endpoint_lists_names_with_spellings(env, video):
     r = c.post(f"/api/jobs/{jid}/names")
     assert r.status_code == 200 and isinstance(r.json()["names"], list)
     assert c.post("/api/jobs/nope/names").status_code == 404
+
+
+def test_it_stops_after_listening_so_the_names_can_be_checked(env, video, monkeypatch):
+    c, eng, ai = env
+    from anisub import names, jobs as jb
+    monkeypatch.setattr(names, "find", lambda cu: [{"ja": "田中", "count": 3, "example": "田中さん"}])
+    monkeypatch.setattr(names, "suggest", lambda cands, s: [{**x, "en": "Tanaka"} for x in cands])
+    jid = start(c, video, mode="both", translator="ai", review="1", glossary="魔王 = Demon King")
+    j = wait(c, jid, until=("review", "done", "error"))
+    assert j["status"] == "review" and j["options"]["glossary"] == "魔王 = Demon King\n田中 = Tanaka"
+    assert not ai.requests and [x["ja"] for x in c.get(f"/api/jobs/{jid}").json()["cues"]] == ["こんにちは。", "なに？"]
+    calls = len(eng.calls)
+    r = c.post(f"/api/jobs/{jid}/retranslate", json={"glossary": "田中 = Tanaka-san", "translator": "ai", "mode": "both"})
+    assert r.status_code == 200
+    j = wait(c, jid)
+    assert j["status"] == "done" and all(x["en"] for x in c.get(f"/api/jobs/{jid}").json()["cues"])
+    assert len(eng.calls) == calls and any("Tanaka-san" in str(r_) for r_ in ai.requests)     # not listened to again; the edit was sent
+
+
+def test_no_pause_for_japanese_only_or_offline(env, video):
+    c, _, _ = env
+    for kw in ({"mode": "ja"}, {"mode": "both", "translator": "offline"}):
+        assert wait(c, start(c, video, review="1", **kw))["status"] == "done"

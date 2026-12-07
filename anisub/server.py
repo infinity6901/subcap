@@ -77,7 +77,7 @@ def list_jobs():
 @app.post("/api/jobs")
 async def new_job(request: Request, file: UploadFile | None = File(None), path: str = Form(""), mode: str = Form("both"),
                   translator: str = Form("ai"), glossary: str = Form(""), notes: str = Form(""), track: str = Form(""),
-                  keep_honorifics: str = Form("1"), max_chars: str = Form("")):
+                  keep_honorifics: str = Form("1"), max_chars: str = Form(""), review: str = Form("")):
     if not tools.ready():
         if tools.state["busy"]:
             raise HTTPException(409, "AniSub is still getting ffmpeg ready (" + (tools.state["message"] or "a moment") + "). Try again in a minute.")
@@ -86,7 +86,7 @@ async def new_job(request: Request, file: UploadFile | None = File(None), path: 
     if translator == "offline" and mode in ("en", "both") and not asr.can_translate(off):
         raise HTTPException(400, f"The offline English model ({off}) cannot translate: turbo, distil, Kotoba and English-only models were trained without it. Pick another in Settings.")
     opts = {"mode": mode, "translator": translator, "glossary": glossary, "notes": notes, "track": track,
-            "keep_honorifics": keep_honorifics not in ("0", "false", ""), "max_chars": int(max_chars) if max_chars.isdigit() else None}
+            "keep_honorifics": keep_honorifics not in ("0", "false", ""), "review": review not in ("0", "false", ""), "max_chars": int(max_chars) if max_chars.isdigit() else None}
     if mode in ("en", "both") and translator == "ai" and not config.ai_ready():
         raise HTTPException(400, "Add an AI key in Settings first, or choose the offline translation.")
     if file is not None and file.filename:
