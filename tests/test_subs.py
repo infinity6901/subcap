@@ -95,3 +95,19 @@ def test_ass_gives_each_language_a_font_that_has_its_letters_and_has_looks():
     assert ",3,4,0,2,60,60,50,1" in subs.to_ass(cu, "both", style="boxed")               # BorderStyle 3 = a box
     assert "Style: MainEn,Meiryo," in subs.to_ass(cu, "both", font="Meiryo")
     assert subs.to_ass(cu, "both", style="nonsense") == subs.to_ass(cu, "both")
+
+
+def test_one_english_sentence_over_several_lines_is_shared_out_not_left_on_one():
+    cues = [{"start": 0, "end": 2, "ja": "a", "en": ""}, {"start": 2, "end": 4, "ja": "b", "en": ""}, {"start": 4, "end": 6, "ja": "c", "en": ""}]
+    out = subs.align_by_time(cues, [{"start": 0, "end": 6, "text": "Wait, I was going to say something. But now I forgot it all."}])
+    got = [c["en"] for c in out]
+    assert all(got) and " ".join(got) == "Wait, I was going to say something. But now I forgot it all."
+    assert got[0].startswith("Wait") and got[2].endswith("all.")
+    one = subs.align_by_time(cues[:2], [{"start": 0, "end": 4, "text": "Okay."}])
+    assert [c["en"] for c in one] == ["Okay.", ""]                       # fewer words than lines: it stays whole, on one
+
+
+def test_a_segment_that_only_brushes_a_line_does_not_split_into_it():
+    cues = [{"start": 0, "end": 3, "ja": "a", "en": ""}, {"start": 3.05, "end": 6, "ja": "b", "en": ""}]
+    out = subs.align_by_time(cues, [{"start": 0, "end": 3.1, "text": "Hello there friend"}])
+    assert [c["en"] for c in out] == ["Hello there friend", ""]

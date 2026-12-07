@@ -103,3 +103,9 @@ Some of this follows ideas from [rockbenben/subtitle-translator](https://github.
   LM Studio, llama.cpp or vLLM. Names are applied afterwards by swapping any Japanese name left in the answer.
 * **.ass looks.** Each language gets a font that has its letters (Yu Gothic for Japanese), with the choices Standard, Anime,
   Cinematic, Dark box and Large; the same choice applies to burned-in subtitles.
+
+### Offline English and gaps
+
+Whisper's English comes in its own sentences, which rarely match the Japanese lines one to one. AniSub shares each English
+sentence out over the Japanese lines it covers (by time, cutting after punctuation). Where Whisper skipped a line entirely it
+stays empty; **Resume** then fills just those lines with the AI if one is set up (a local one works), without listening again.

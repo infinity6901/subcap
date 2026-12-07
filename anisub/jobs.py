@@ -291,10 +291,15 @@ def _run(jid: str, what: str) -> None:
                 _pause_for_names(jid, cu, settings, opts)       # stop here so the names can be checked before any translating
                 return
         if mode != "ja" and any(c.get("ja") for c in cu):
-            cu = _translate(jid, cu, d, settings, opts, translator)
+            cu = _translate(jid, cu, d, settings, opts, translator, what)
         save_cues(jid, cu)
         _bump(jid, pending=_pending(jid, cu))
-        _set(jid, status="done", stage="done", progress=1.0, message="" if cu else "No speech was found in this file.")
+        gaps = _pending(jid, cu)
+        note = ""
+        if translator == "offline" and mode != "ja" and gaps:
+            note = (f"Whisper did not translate {gaps} lines. Press Resume to fill just those with the AI." if config.ai_ready(settings)
+                    else f"Whisper did not translate {gaps} lines. Set up an AI in Settings (a local one works) and press Resume to fill just those, or type them in.")
+        _set(jid, status="done", stage="done", progress=1.0, message=note if cu else "No speech was found in this file.")
     except Cancelled:
         _set(jid, status="cancelled", message="Stopped.")
     except (media.MediaError, translate.TranslateError) as e:
@@ -358,7 +363,7 @@ def _wait(jid: str, seconds: float, message: str) -> None:
 _NOWAIT = False                                       # tests set this so waiting does not take time
 
 
-def _translate(jid, cu, d, settings, opts, translator) -> list[dict]:
+def _translate(jid, cu, d, settings, opts, translator, what: str = "translate") -> list[dict]:
     report = _reporter(jid, "translate")
     if translator == "ai":
         _set(jid, stage="translate", message="Translating")
@@ -382,12 +387,33 @@ def _translate(jid, cu, d, settings, opts, translator) -> list[dict]:
                 _wait(jid, AUTO_RETRY[attempt], f"The AI service is busy. Carrying on from line {sum(1 for c in cu if c.get('en')) + 1} "
                                                 f"in {{t}} (attempt {attempt + 2} of {len(AUTO_RETRY) + 1})")
         return cu
-    _set(jid, stage="translate", message="Listening again for Whisper's English")
-    wav = d / "audio.wav"
-    if not wav.exists():
-        raise media.MediaError("The sound for this episode is gone; run it again from the start.")
+    saved = d / "english.json"
     def lay(segs):                                      # English heard so far, laid over the Japanese lines by time
         return subs.align_by_time(cu, [{"start": s["start"], "end": s["end"], "text": s["text"]} for s in segs])
-    _publish(jid, cu)
-    segs = asr.clean(asr.engine().transcribe(wav, "translate", report, settings, on_segments=_live(jid, lay)))
-    return lay(segs)
+    segs = None
+    if what == "resume" and saved.exists():             # the English was already heard: lay it out again, no need to listen
+        try:
+            segs = json.loads(saved.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            segs = None
+    if segs is None:
+        _set(jid, stage="translate", message="Listening again for Whisper's English")
+        wav = d / "audio.wav"
+        if not wav.exists():
+            raise media.MediaError("The sound for this episode is gone; run it again from the start.")
+        _publish(jid, cu)
+        segs = asr.clean(asr.engine().transcribe(wav, "translate", report, settings, on_segments=_live(jid, lay)))
+        _write(saved, [{"start": s["start"], "end": s["end"], "text": s["text"]} for s in segs])
+    cu = lay(segs)
+    left = [c for c in cu if (c.get("ja") or "").strip() and not (c.get("en") or "").strip()]
+    if left and what == "resume" and config.ai_ready(settings):     # Whisper skipped some lines: the AI does just those
+        _publish(jid, cu)
+        try:
+            asr.engine().unload()
+        except Exception:
+            pass
+        translate.ensure_local_model(settings, report)
+        _set(jid, message=f"Filling the {len(left)} lines Whisper skipped with the AI")
+        o = {"glossary": translate.parse_glossary(opts.get("glossary", "")), "notes": opts.get("notes", ""), "keep_honorifics": opts.get("keep_honorifics", True)}
+        cu = translate.translate_ai(cu, settings, o, report, on_batch=lambda c: _publish(jid, c))
+    return cu

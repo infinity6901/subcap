@@ -111,21 +111,49 @@ def shape(cues: list[dict], max_chars: int = 28, min_len: float = 0.8, max_len: 
     return out
 
 
+def _share_out(text: str, weights: list[float]) -> list[str]:
+    """Cut an English sentence into len(weights) consecutive pieces, sized by the weights, preferring to cut after
+    punctuation. Fewer words than pieces: the whole text goes to the heaviest piece."""
+    words, k = text.split(), len(weights)
+    if k == 1 or len(words) < k:
+        out = [""] * k
+        out[max(range(k), key=lambda i: weights[i])] = text
+        return out
+    total, cuts, acc = sum(weights) or 1.0, [], 0.0
+    for w in weights[:-1]:
+        acc += w
+        c = round(len(words) * acc / total)
+        near = [j for j in range(max(1, c - 2), min(len(words) - 1, c + 2) + 1) if words[j - 1][-1:] in ".!?,;:…"]
+        cuts.append(min(near, key=lambda j: abs(j - c)) if near else c)
+    bounds, last = [], 0
+    for i, c in enumerate(cuts):                                   # every piece keeps at least one word
+        c = max(c, last + 1); c = min(c, len(words) - (k - 1 - i))
+        bounds.append(c); last = c
+    edges = [0] + bounds + [len(words)]
+    return [" ".join(words[edges[i]:edges[i + 1]]) for i in range(k)]
+
+
 def align_by_time(cues: list[dict], segments: list[dict]) -> list[dict]:
-    """Put each translated segment ({"start","end","text"}) on the cue it overlaps most. Cues that get nothing stay
-    empty; cues that get several join them in order."""
+    """Lay translated segments ({"start","end","text"}) over the cues by time. One segment that spans several cues is
+    shared out among them (by how long each is covered), so none of them is left empty; a cue that several segments
+    touch gets them in order. A segment that falls in a silence goes to the nearest cue."""
     got: dict[int, list[str]] = {}
     for s in sorted(segments, key=lambda s: s["start"]):
-        best, best_ov = None, 0.0
-        for i, c in enumerate(cues):
-            ov = min(c["end"], s["end"]) - max(c["start"], s["start"])
-            if ov > best_ov:
-                best, best_ov = i, ov
-        if best is None:                           # in a silence: the nearest cue by middle point
+        text = (s.get("text") or "").strip()
+        if not text:
+            continue
+        hit = [(i, min(c["end"], s["end"]) - max(c["start"], s["start"])) for i, c in enumerate(cues)]
+        hit = [(i, ov) for i, ov in hit if ov > 0]
+        if len(hit) > 1:                                          # ignore slivers: a cue only brushed by the segment
+            big = [(i, ov) for i, ov in hit if ov >= 0.15 * max(0.2, cues[i]["end"] - cues[i]["start"])]
+            hit = big or [max(hit, key=lambda p: p[1])]
+        if not hit:
             mid = (s["start"] + s["end"]) / 2
-            best = min(range(len(cues)), key=lambda i: abs((cues[i]["start"] + cues[i]["end"]) / 2 - mid), default=None)
-        if best is not None and s["text"].strip():
-            got.setdefault(best, []).append(s["text"].strip())
+            near = min(range(len(cues)), key=lambda i: abs((cues[i]["start"] + cues[i]["end"]) / 2 - mid), default=None)
+            hit = [(near, 1.0)] if near is not None else []
+        for (i, _), part in zip(hit, _share_out(text, [ov for _, ov in hit])):
+            if part:
+                got.setdefault(i, []).append(part)
     return [{**c, "en": " ".join(got.get(i, []))} for i, c in enumerate(cues)]
 
 

@@ -31,6 +31,8 @@ class FakeEngine:
             self.heard_tr.set()
             if self.gate_tr:
                 self.gate_tr.wait(10)
+        if task == "translate" and getattr(self, "en_override", None):
+            return self.en_override
         if task == "translate":
             return [dict(start=1.0, end=3.0, text="Hello there.", logprob=-0.2, no_speech=0, compression=1),
                     dict(start=4.0, end=6.0, text="What?", logprob=-0.2, no_speech=0, compression=1)]
@@ -452,3 +454,25 @@ def test_ass_download_takes_a_look_and_settings_accept_the_ai_style(env, video):
     assert c.post("/api/settings", json={"ai_style": "gemma"}).json()["ai_style"] == "gemma"
     assert c.post("/api/settings", json={"ai_style": "bogus"}).json()["ai_style"] == "gemma"        # unknown values are ignored
     c.post("/api/settings", json={"ai_style": "auto"})
+
+
+def test_resume_on_an_offline_job_reuses_the_english_and_fills_only_the_gaps_with_the_ai(env, video):
+    c, eng, ai = env
+    eng.en_override = [dict(start=0.5, end=6.5, text="Okay.", logprob=-0.2, no_speech=0, compression=1)]      # one word over two lines
+    j = wait(c, start(c, video, mode="both", translator="offline"))
+    assert j["status"] == "done" and j["pending"] == 1 and "did not translate 1 lines" in j["message"] and eng.calls == ["transcribe", "translate"]
+    assert c.post(f"/api/jobs/{j['id']}/resume").status_code == 200
+    j = wait(c, j["id"])
+    assert eng.calls == ["transcribe", "translate"]                            # it did not listen again
+    assert j["pending"] == 0 and [x["en"] for x in j["cues"]] == ["Okay.", "EN(なに？)"]
+    assert asked_for(ai, "なに？") == 1 and asked_for(ai, "こんにちは。") == 0   # only the missing line was sent
+
+
+def test_resume_without_an_ai_does_not_start_over(env, video):
+    c, eng, _ = env
+    eng.en_override = [dict(start=0.5, end=6.5, text="Okay.", logprob=-0.2, no_speech=0, compression=1)]
+    j = wait(c, start(c, video, mode="both", translator="offline"))
+    (config.SETTINGS_FILE).write_text(json.dumps({**config.load(), "api_key": "", "base_url": "https://ai.example.com/v1"}))
+    c.post(f"/api/jobs/{j['id']}/resume")
+    j = wait(c, j["id"])
+    assert eng.calls == ["transcribe", "translate"] and j["pending"] == 1 and "Set up an AI" in j["message"]
