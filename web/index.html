@@ -290,14 +290,14 @@ function drawNames(list) {
 }
 function setEdMsg(job) {
   const run = job.status === 'running' || job.status === 'queued';
-  $('#edMsg').textContent = run ? ({ audio: 'Reading the file', listen: 'Listening', translate: 'Translating', waiting: 'Waiting' }[job.stage] || job.stage) + ' ' + Math.round(job.progress * 100) + '% — lines appear as they are heard; editing opens when it is done' : (job.status === 'done' ? '' : (job.message || job.status));
+  $('#edMsg').textContent = run ? ({ audio: 'Reading the file', listen: 'Listening', translate: 'Translating', waiting: 'Waiting' }[job.stage] || job.stage) + ' ' + Math.round(job.progress * 100) + '% — lines appear as they are heard; editing opens when it is done' : (job.status === 'done' ? (job.message || '') : (job.message || job.status));
   $('#save').disabled = run;
   const rv = job.status === 'review'; $('#rtGo').textContent = rv ? 'Continue to translation' : 'Translate again'; $('#rtSum').textContent = rv ? 'Check the names, then continue' : 'Translate again';
   if (rv && namesFor !== job.id) { namesFor = job.id; $('#rtBox').open = true; $('#rtGloss').value = job.options.glossary || ''; drawNames(job.names || []); }
   if (!rv && namesFor === job.id) namesFor = '';
   const left = !run && job.listened && job.pending > 0;
   $('#resumeBtn').style.display = left ? '' : 'none'; $('#resumeBtn').textContent = 'Resume translating (' + job.pending + ' lines left)';
-  if (left && job.status === 'done') $('#edMsg').textContent = job.pending + ' lines have no English yet.';
+  if (left && job.status === 'done' && !job.message) $('#edMsg').textContent = job.pending + ' lines have no English yet.';
 }
 // the open episode is still being made: show the lines that are ready, keep the place the person is reading at
 async function syncEditor(cur) {

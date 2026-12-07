@@ -12,6 +12,7 @@ translate._FAST = True
 class FakeEngine:
     """Stands in for the speech model: returns fixed lines, and remembers what it was asked."""
     def __init__(self):
+        self.last = None
         self.calls, self.gate, self.heard = [], None, threading.Event()
         self.gate_tr, self.heard_tr = None, threading.Event()
     def unload(self):
@@ -20,6 +21,7 @@ class FakeEngine:
     def transcribe(self, audio, task="transcribe", progress=lambda f, m="": None, settings=None, on_segments=None):
         assert Path(audio).exists()
         self.calls.append(task)
+        self.last = {"model": getattr(self, "really", "large-v3"), "wanted": "large-v3", "device": "cuda"}
         progress(0.5)
         if on_segments and task == "transcribe":                 # the first line is heard; then the engine is held up here
             on_segments([dict(start=1.0, end=3.0, text="こんにちは。", logprob=-0.2, no_speech=0, compression=1)])
@@ -476,3 +478,14 @@ def test_resume_without_an_ai_does_not_start_over(env, video):
     c.post(f"/api/jobs/{j['id']}/resume")
     j = wait(c, j["id"])
     assert eng.calls == ["transcribe", "translate"] and j["pending"] == 1 and "Set up an AI" in j["message"]
+
+
+def test_the_finished_job_says_which_model_really_did_the_work(env, video):
+    c, eng, _ = env
+    eng.really = "medium"                                        # the card was too small: the engine stepped down
+    j = wait(c, start(c, video, mode="both", translator="offline"))
+    assert "Listened with medium (not large-v3: it did not fit this video card)" in j["message"]
+    assert "English by medium (not large-v3: it did not fit this video card)" in j["message"]
+    eng.really = "large-v3"
+    j = wait(c, start(c, video, mode="both", translator="ai"))
+    assert j["message"].startswith("Listened with large-v3. English by ") and "did not fit" not in j["message"]

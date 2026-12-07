@@ -85,6 +85,7 @@ class Engine:
     def __init__(self):
         self._model = None
         self._key = None
+        self.last: dict | None = None                 # which model really did the last pass (it may have stepped down)
         self._too_big: set[str] = set()                # models that did not fit this card; skipped from then on
         self._lock = threading.Lock()
 
@@ -157,10 +158,13 @@ class Engine:
         with self._lock:
             samples = read_wav(Path(audio))
             regions = speech_regions(samples)
+            wanted = self.pick(settings, task)[0]
             while True:
                 model = self._load(settings, progress, task)
                 try:
-                    return self._run(model, samples, regions, task, progress, on_segments)
+                    out = self._run(model, samples, regions, task, progress, on_segments)
+                    self.last = {"model": self._key[0] if self._key else wanted, "wanted": wanted, "device": self._key[1] if self._key else ""}
+                    return out
                 except Exception as e:
                     shrink = SMALLER.get(self._key[0]) if self._key and self._key[1] == "cuda" else None
                     if not (out_of_memory(e) and shrink):

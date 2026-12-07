@@ -299,7 +299,8 @@ def _run(jid: str, what: str) -> None:
         if translator == "offline" and mode != "ja" and gaps:
             note = (f"Whisper did not translate {gaps} lines. Press Resume to fill just those with the AI." if config.ai_ready(settings)
                     else f"Whisper did not translate {gaps} lines. Set up an AI in Settings (a local one works) and press Resume to fill just those, or type them in.")
-        _set(jid, status="done", stage="done", progress=1.0, message=note if cu else "No speech was found in this file.")
+        used = _used_note(get(jid) or job, settings, translator, mode)
+        _set(jid, status="done", stage="done", progress=1.0, message=((note + " " if note else "") + (used + "." if used else "")).strip() if cu else "No speech was found in this file.")
     except Cancelled:
         _set(jid, status="cancelled", message="Stopped.")
     except (media.MediaError, translate.TranslateError) as e:
@@ -308,6 +309,30 @@ def _run(jid: str, what: str) -> None:
         _set(jid, status="error", message=f"A part of the program is not installed ({e.name}). Run: pip install -r requirements.txt")
     except Exception as e:
         _set(jid, status="error", message=f"{type(e).__name__}: {e}")
+
+
+def _used(jid: str, kind: str) -> None:
+    """Remember which model really did a pass: the one asked for, or a smaller one when it did not fit the card."""
+    last = getattr(asr.engine(), "last", None)
+    if last:
+        with _lock:
+            if jid in _jobs:
+                _jobs[jid]["used"] = {**_jobs[jid].get("used", {}), kind: dict(last)}
+
+
+def _used_note(job: dict, settings: dict, translator: str, mode: str) -> str:
+    u, parts = job.get("used") or {}, []
+    short = lambda m: str(m).split("/")[-1]
+
+    def part(label: str, e: dict) -> str:
+        return f"{label} {short(e['model'])}" + (f" (not {short(e['wanted'])}: it did not fit this video card)" if e["model"] != e["wanted"] else "")
+    if u.get("listen"):
+        parts.append(part("Listened with", u["listen"]))
+    if u.get("english"):
+        parts.append(part("English by", u["english"]))
+    elif translator == "ai" and mode != "ja":
+        parts.append(f"English by {settings.get('ai_model') or 'the AI'}")
+    return ". ".join(parts)
 
 
 def _pause_for_names(jid: str, cu: list[dict], settings: dict, opts: dict) -> None:
@@ -341,9 +366,11 @@ def _listen(jid, src, d, settings, opts, mode, translator) -> list[dict]:
     report = _reporter(jid, "listen")
     if mode == "en" and translator == "offline":            # Whisper's English alone: one pass, English only
         segs = asr.clean(asr.engine().transcribe(wav, "translate", report, settings, on_segments=_live(jid, _en_cues)))
+        _used(jid, "english")
         return _en_cues(segs)
     mc = int(opts.get("max_chars") or settings["max_chars"])
     segs = asr.clean(asr.engine().transcribe(wav, "transcribe", report, settings, on_segments=_live(jid, lambda c: _ja_cues(c, mc))))
+    _used(jid, "listen")
     return _ja_cues(segs, mc)
 
 
@@ -403,6 +430,7 @@ def _translate(jid, cu, d, settings, opts, translator, what: str = "translate") 
             raise media.MediaError("The sound for this episode is gone; run it again from the start.")
         _publish(jid, cu)
         segs = asr.clean(asr.engine().transcribe(wav, "translate", report, settings, on_segments=_live(jid, lay)))
+        _used(jid, "english")
         _write(saved, [{"start": s["start"], "end": s["end"], "text": s["text"]} for s in segs])
     cu = lay(segs)
     left = [c for c in cu if (c.get("ja") or "").strip() and not (c.get("en") or "").strip()]
