@@ -119,7 +119,8 @@ dialog::backdrop{background:#0007}
         <details><summary class="hint" style="cursor:pointer">Translate again</summary>
           <div class="row"><div><label>Mode</label><select id="rtMode"><option value="both">Both</option><option value="en">English</option><option value="ja">Japanese</option></select></div>
           <div><label>English from</label><select id="rtTr"><option value="ai">AI</option><option value="offline">Offline</option></select></div></div>
-          <label>Glossary</label><textarea id="rtGloss"></textarea>
+          <label>Glossary</label><textarea id="rtGloss" placeholder="田中 = Tanaka"></textarea>
+          <div style="margin-top:6px"><button class="small" id="rtNames" title="Looks through the Japanese for names and fills in a suggested English spelling for each">Find the names for me</button> <span class="hint" id="rtNamesMsg">Can't read Japanese? This lists the names it heard, with a spelling to check.</span></div>
           <div style="margin-top:8px"><button class="small" id="rtGo">Translate again</button></div>
         </details>
       </div>
@@ -337,6 +338,15 @@ async function exportVideo(how) {
   } catch (e) { $('#edMsg').textContent = ''; toast(e.message, 1); }
 }
 $('#expSoft').onclick = () => exportVideo('soft'); $('#expBurn').onclick = () => exportVideo('burn');
+$('#rtNames').onclick = async () => {
+  const msg = $('#rtNamesMsg'); msg.textContent = 'Looking…';
+  try {
+    const r = await j(`/api/jobs/${jobId}/names`, { method: 'POST' });
+    const have = $('#rtGloss').value, add = r.names.filter(n => n.en && !have.includes(n.ja)).map(n => `${n.ja} = ${n.en}`);
+    $('#rtGloss').value = (have.trim() ? have.trim() + '\n' : '') + add.join('\n');
+    msg.textContent = add.length ? `Added ${add.length}. Fix any spelling that looks wrong, then press Translate again.` : 'No new names found.';
+  } catch (e) { msg.textContent = 'Could not look: ' + e.message; }
+};
 $('#rtGo').onclick = async () => {
   try { await j(`/api/jobs/${jobId}/retranslate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: $('#rtMode').value, translator: $('#rtTr').value, glossary: $('#rtGloss').value }) }); toast('Translating again…'); dirty = false; refresh(); }
   catch (e) { toast(e.message, 1); }

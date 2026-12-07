@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
-from . import __version__, asr, config, jobs, media, subs, tools, translate
+from . import __version__, asr, config, jobs, media, names, subs, tools, translate
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 if not WEB.exists():                                       # a packaged .exe unpacks the page next to the code
@@ -163,6 +163,14 @@ def resume(jid: str):
     if r is None:
         raise HTTPException(409, "There is nothing to resume: the job is running, or it never finished listening.")
     return r
+
+
+@app.post("/api/jobs/{jid}/names")
+async def find_names(jid: str):
+    """Names heard in the episode with a suggested English spelling each, for a glossary a person can check without Japanese."""
+    _job(jid)
+    cands = names.find(jobs.cues(jid))
+    return {"names": await _blocking(names.suggest, cands, config.load())}
 
 
 @app.post("/api/jobs/{jid}/cancel")

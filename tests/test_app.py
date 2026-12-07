@@ -409,3 +409,12 @@ def test_the_listening_model_is_let_go_before_the_ai_translates(env, video):
     c, eng, _ = env
     wait(c, start(c, video, mode="both", translator="ai"))
     assert getattr(eng, "unloaded", 0) == 1
+
+
+def test_names_endpoint_lists_names_with_spellings(env, video):
+    c, _, _ = env
+    jid = start(c, video, mode="ja")
+    wait(c, jid)
+    r = c.post(f"/api/jobs/{jid}/names")
+    assert r.status_code == 200 and isinstance(r.json()["names"], list)
+    assert c.post("/api/jobs/nope/names").status_code == 404
