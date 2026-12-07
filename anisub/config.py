@@ -20,7 +20,7 @@ PRESETS = {                                          # AI services that speak th
     "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
     "openai": ("https://api.openai.com/v1", "gpt-4o-mini"),
     "openrouter": ("https://openrouter.ai/api/v1", "google/gemini-2.5-flash"),
-    "ollama": ("http://localhost:11434/v1", ""),           # a model running on this computer; no key needed
+    "ollama": ("http://localhost:11434/v1", "translategemma:4b"),           # a model running on this computer; no key needed
     "lmstudio": ("http://localhost:1234/v1", ""),
     "custom": ("", ""),
 }

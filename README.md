@@ -72,3 +72,11 @@ With the AI path, AniSub first listens (the speech model writes the Japanese), t
 video card is free, and only then sends the Japanese to the translation model. Pointing the AI service at a model on this
 computer (Ollama or LM Studio) therefore lets you use a translation model of your own choosing, one step at a time.
 Local services are not rate-limited and may take up to 15 minutes per batch.
+
+### Fully local, downloaded for you
+
+* **Listening:** pick *Kotoba Whisper v2* as the speech model. It is made for Japanese, fits a 4 GB card, and is downloaded
+  the first time it is used.
+* **Translating:** install [Ollama](https://ollama.com), then in Settings choose *Ollama on this computer*. It is filled in
+  with `translategemma:4b` (Google's translation model, about 3 GB); AniSub downloads it for you on first use. Type any
+  other Ollama model name in the Model box to use that instead; it is downloaded the same way.

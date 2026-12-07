@@ -196,3 +196,32 @@ def test_which_whispers_can_translate():
     assert all(asr.can_translate(m) for m in ("medium", "large-v3", "large-v2", "small", "Systran/faster-whisper-large-v3", r"C:\models\my-whisper"))
     assert not any(asr.can_translate(m) for m in ("deepdml/faster-whisper-large-v3-turbo-ct2", "Systran/faster-distil-whisper-large-v3",
                                                   "kotoba-tech/kotoba-whisper-v2.0-faster", "small.en", "Systran/faster-whisper-small.en"))
+
+
+def test_ollama_model_is_downloaded_when_missing(monkeypatch):
+    import http.server, threading, json as _j
+    seen = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_GET(self):
+            seen.append("tags"); b = _j.dumps({"models": [{"name": "other:1b"}]}).encode()
+            self.send_response(200); self.end_headers(); self.wfile.write(b)
+        def do_POST(self):
+            n = int(self.headers["Content-Length"]); seen.append(_j.loads(self.rfile.read(n))["model"])
+            self.send_response(200); self.end_headers()
+            for c in (10, 100):
+                self.wfile.write((_j.dumps({"status": "pulling", "total": 100, "completed": c}) + "\n").encode())
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    msgs = []
+    s = {"provider": "ollama", "base_url": f"http://127.0.0.1:{srv.server_address[1]}/v1", "ai_model": "translategemma:4b"}
+    translate.ensure_local_model(s, lambda f, m="": msgs.append(m))
+    srv.shutdown(); srv.server_close()
+    assert seen == ["tags", "translategemma:4b"] and any("100%" in m for m in msgs)
+    translate.ensure_local_model({**s, "provider": "gemini", "base_url": "http://127.0.0.1:9/v1"})     # other services: nothing
+
+
+def test_ollama_not_running_says_so():
+    with pytest.raises(translate.TranslateError, match="Ollama is not running"):
+        translate.ensure_local_model({"provider": "ollama", "base_url": "http://127.0.0.1:9/v1", "ai_model": "x"})

@@ -169,6 +169,42 @@ def _ask(settings, system, cues, ids, ctx) -> dict[int, str]:
     return {i: got[i] for i in ids if i in got and got[i]}
 
 
+def ensure_local_model(settings: dict, progress=lambda f, msg="": None) -> None:
+    """With Ollama as the AI service, make sure the chosen model is on this computer, and download it if it is not
+    (a few GB, once). Does nothing for any other service."""
+    if settings.get("provider") != "ollama":
+        return
+    root = (settings.get("base_url") or "").rstrip("/")
+    root = root[:-3] if root.endswith("/v1") else root
+    name = (settings.get("ai_model") or "").strip()
+    if not name:
+        raise TranslateError("Choose a model in Settings (for example translategemma:4b).")
+    try:
+        with urllib.request.urlopen(root + "/api/tags", timeout=10) as r:
+            have = {m.get("name", "") for m in json.load(r).get("models", [])}
+    except (urllib.error.URLError, OSError, ValueError):
+        raise TranslateError("Ollama is not running. Install it from ollama.com, start it, and run this again.")
+    if name in have or (":" not in name and name + ":latest" in have):
+        return
+    progress(0.0, f"Downloading {name} (once)…")
+    req = urllib.request.Request(root + "/api/pull", data=json.dumps({"model": name, "stream": True}).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=3600) as r:
+            for raw in r:
+                try:
+                    ev = json.loads(raw)
+                except ValueError:
+                    continue
+                if ev.get("error"):
+                    raise TranslateError(f"Ollama could not download {name}: {ev['error']}")
+                if ev.get("total"):
+                    pct = int(100 * ev.get("completed", 0) / ev["total"])
+                    progress(0.0, f"Downloading {name}… {pct}%")
+    except (urllib.error.URLError, OSError) as e:
+        raise TranslateError(f"Downloading {name} failed: {getattr(e, 'reason', e)}")
+
+
 def parse_glossary(text: str) -> str:
     """Keep only 'ja = en' lines (a person may paste with blank lines and comments)."""
     return "\n".join(l.strip() for l in (text or "").splitlines() if re.search(r"\S\s*[=＝:：]\s*\S", l) and not l.lstrip().startswith("#"))

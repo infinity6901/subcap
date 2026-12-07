@@ -11,7 +11,7 @@ from . import config
 # Japanese-tuned and general models, by the name shown in the page. Sizes are for a video card (int8_float16).
 MODEL_CHOICES = {
     "auto": "Automatic (large on a video card, small on the processor)",
-    "kotoba-tech/kotoba-whisper-v2.0-faster": "Kotoba Whisper v2 (made for Japanese, ~1.5 GB)",
+    "kotoba-tech/kotoba-whisper-v2.0-faster": "Kotoba Whisper v2 (best for Japanese listening; fits small cards, ~1.5 GB, downloads by itself)",
     "deepdml/faster-whisper-large-v3-turbo-ct2": "Large v3 turbo (accurate, ~1.6 GB)",
     "large-v3": "Large v3 (most accurate, ~3 GB; steps down to Medium if the card is too small)",
     "medium": "Medium (~1.5 GB)",

@@ -341,6 +341,8 @@ def _translate(jid, cu, d, settings, opts, translator) -> list[dict]:
             asr.engine().unload()                           # step two gets the whole card: the listening model is let go first
         except Exception:
             pass
+        translate.ensure_local_model(settings, report)
+        _set(jid, message="Translating")
         o = {"glossary": translate.parse_glossary(opts.get("glossary", "")), "notes": opts.get("notes", ""), "keep_honorifics": opts.get("keep_honorifics", True)}
         _publish(jid, cu)
         for attempt in range(len(AUTO_RETRY) + 1):
