@@ -20,14 +20,15 @@ def cues(n):
 
 
 def test_translates_in_batches_with_context_and_the_glossary(ai):
-    cu = translate.translate_ai(cues(7), settings(ai), {"glossary": "田中 = Tanaka", "notes": "School comedy"}, batch=3, context=2)
-    assert [c["en"] for c in cu] == [f"EN(行{i})" for i in range(7)]
-    assert len(ai.requests) == 3 and ai.requests[0]["_auth"] == "Bearer k"
+    cu = translate.translate_ai(cues(7), settings(ai), {"glossary": "行4 = Row4", "notes": "School comedy"}, batch=3, context=2)
+    assert [c["en"] for c in cu] == [f"EN(行{i})" if i != 4 else "EN(Row4)" for i in range(7)]
+    assert len(ai.requests) == 4 and ai.requests[0]["_auth"] == "Bearer k"      # 3 batches + one strict retry for the missed name
+    assert "STRICT" in ai.requests[-1]["messages"][0]["content"] or "STRICT" in ai.requests[-2]["messages"][0]["content"]
     system = ai.requests[1]["messages"][0]["content"]
-    assert "田中 = Tanaka" in system and "School comedy" in system and "Keep Japanese honorifics" in system
+    assert "行4 = Row4" in system and "School comedy" in system and "Keep Japanese honorifics" in system
     second = ai.requests[1]["messages"][1]["content"]
     assert "行1 => EN(行1)" in second and "行2 => EN(行2)" in second and "行0 =>" not in second     # the 2 lines just before
-    assert "3: 行3" in second and "5: 行5" in second and "6: 行6" not in second
+    assert "[TRANSLATE_0]行3[/" in second and "[TRANSLATE_2]行5[/" in second and "[CONTEXT]行6[/CONTEXT]" in second     # the next line is context only
 
 
 def test_drop_honorifics_option_changes_the_instruction(ai):
@@ -148,7 +149,8 @@ def test_requests_are_paced_and_slow_down_further_after_an_overload(ai, monkeypa
         translate.pacer.last, translate.pacer.factor = 0.0, 1.0
 
 
-def test_it_sends_few_large_requests(ai):
+def test_it_sends_few_large_requests(ai, monkeypatch):
+    monkeypatch.setattr(translate.config, "is_local", lambda url: False)
     translate.translate_ai(cues(100), settings(ai))
     assert len(ai.requests) == 3                                            # 40 + 40 + 20 lines
 
@@ -157,7 +159,7 @@ def test_lines_that_already_have_english_are_not_sent_again(ai):
     cu = cues(4); cu[0]["en"] = "done"; cu[1]["en"] = "done too"
     translate.translate_ai(cu, settings(ai), batch=10)
     user = ai.requests[0]["messages"][1]["content"].split("Translate these lines:")[-1]
-    assert "2: 行2" in user and "3: 行3" in user and "0: " not in user and "1: " not in user
+    assert "]行2[/" in user and "]行3[/" in user and "done" not in user and "行0" not in user and "行1" not in user
     assert [c["en"] for c in cu] == ["done", "done too", "EN(行2)", "EN(行3)"]
     translate.translate_ai(cu, settings(ai), only_missing=False, batch=10)          # "translate again" does everything
     assert cu[0]["en"] == "EN(行0)"

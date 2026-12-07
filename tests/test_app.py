@@ -89,12 +89,13 @@ def test_status_and_settings_never_give_the_key_back(env):
 
 def test_both_with_ai_makes_japanese_and_english_and_drops_made_up_lines(env, video):
     c, eng, ai = env
-    j = wait(c, start(c, video, mode="both", translator="ai", glossary="田中 = Tanaka"))
+    j = wait(c, start(c, video, mode="both", translator="ai", glossary="こんにちは = Hello\n田中 = Tanaka"))
     assert j["status"] == "done" and eng.calls == ["transcribe"]
-    assert [(x["ja"], x["en"]) for x in j["cues"]] == [("こんにちは。", "EN(こんにちは。)"), ("なに？", "EN(なに？)")]   # the made-up sign-off is gone
-    assert "田中 = Tanaka" in ai.requests[0]["messages"][0]["content"]
+    assert [(x["ja"], x["en"]) for x in j["cues"]] == [("こんにちは。", "EN(Hello。)"), ("なに？", "EN(なに？)")]   # the made-up sign-off is gone; a name left in Japanese is swapped
+    sys0 = ai.requests[0]["messages"][0]["content"]
+    assert "こんにちは = Hello" in sys0 and "田中" not in sys0          # only the entries the lines can use are sent
     srt = c.get(f"/api/jobs/{j['id']}/download?fmt=srt").text
-    assert srt.lstrip("﻿").startswith("1\n00:00:01,000 --> 00:00:03,000\nEN(こんにちは。)\nこんにちは。")
+    assert srt.lstrip("﻿").startswith("1\n00:00:01,000 --> 00:00:03,000\nEN(Hello。)\nこんにちは。")
     assert "Style: Second" in c.get(f"/api/jobs/{j['id']}/download?fmt=ass").text
     r = c.get(f"/api/jobs/{j['id']}/download?fmt=srt&mode=ja")
     assert "EN(" not in r.text and "ep01.ja.srt" in r.headers["content-disposition"]
@@ -187,7 +188,7 @@ def test_translate_again_keeps_the_japanese_and_uses_the_new_glossary(env, video
     assert r.status_code == 200
     j = wait(c, jid)
     assert j["status"] == "done" and eng.calls == ["transcribe"]                      # it did not listen again
-    assert [x["en"] for x in j["cues"]] == ["EN(こんにちは。)", "EN(なに？)"] and "なに = What" in ai.requests[0]["messages"][0]["content"]
+    assert [x["en"] for x in j["cues"]] == ["EN(こんにちは。)", "EN(What？)"] and "なに = What" in ai.requests[0]["messages"][0]["content"]
     assert j["mode"] == "both"
 
 
@@ -291,7 +292,7 @@ def busy(n):
 
 
 def asked_for(ai, text):
-    return sum(1 for r in ai.requests if f": {text}" in r["messages"][1]["content"].split("Translate these lines:")[-1])
+    return sum(1 for r in ai.requests if f"]{text}[/TRANSLATE" in r["messages"][1]["content"].split("Translate these lines:")[-1])
 
 
 def test_a_busy_service_makes_the_job_wait_and_carry_on_from_the_line_where_it_stopped(env, quick, video):
@@ -430,14 +431,24 @@ def test_it_stops_after_listening_so_the_names_can_be_checked(env, video, monkey
     assert j["status"] == "review" and j["options"]["glossary"] == "魔王 = Demon King\n田中 = Tanaka"
     assert not ai.requests and [x["ja"] for x in c.get(f"/api/jobs/{jid}").json()["cues"]] == ["こんにちは。", "なに？"]
     calls = len(eng.calls)
-    r = c.post(f"/api/jobs/{jid}/retranslate", json={"glossary": "田中 = Tanaka-san", "translator": "ai", "mode": "both"})
+    r = c.post(f"/api/jobs/{jid}/retranslate", json={"glossary": "なに = Whatever", "translator": "ai", "mode": "both"})
     assert r.status_code == 200
     j = wait(c, jid)
     assert j["status"] == "done" and all(x["en"] for x in c.get(f"/api/jobs/{jid}").json()["cues"])
-    assert len(eng.calls) == calls and any("Tanaka-san" in str(r_) for r_ in ai.requests)     # not listened to again; the edit was sent
+    assert len(eng.calls) == calls and any("Whatever" in str(r_) for r_ in ai.requests)     # not listened to again; the edit was sent
 
 
 def test_no_pause_for_japanese_only_or_offline(env, video):
     c, _, _ = env
     for kw in ({"mode": "ja"}, {"mode": "both", "translator": "offline"}):
         assert wait(c, start(c, video, review="1", **kw))["status"] == "done"
+
+
+def test_ass_download_takes_a_look_and_settings_accept_the_ai_style(env, video):
+    c, _, _ = env
+    j = wait(c, start(c, video, mode="both", translator="ai"))
+    r = c.get(f"/api/jobs/{j['id']}/download?fmt=ass&mode=both&style=anime")
+    assert r.status_code == 200 and "&H009C4F1B" in r.content.decode("utf-8-sig")
+    assert c.post("/api/settings", json={"ai_style": "gemma"}).json()["ai_style"] == "gemma"
+    assert c.post("/api/settings", json={"ai_style": "bogus"}).json()["ai_style"] == "gemma"        # unknown values are ignored
+    c.post("/api/settings", json={"ai_style": "auto"})

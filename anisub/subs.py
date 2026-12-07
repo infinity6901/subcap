@@ -166,27 +166,50 @@ def _ass_text(s: str) -> str:
     return s.replace("\\", "＼").replace("{", "｛").replace("}", "｝").replace("\n", "\\N")
 
 
-def to_ass(cues: list[dict], mode: str = "en", first: str = "en", width: int = 1920, height: int = 1080, font: str = "Arial", size: int = 56) -> str:
-    """ASS with a main style at the bottom and, in "both", the second language smaller above it (or under, see `first`)."""
-    small = max(12, int(size * 0.68))
+# Looks for the .ass export. Colours are ASS's &HAABBGGRR. "main" is the language on the bottom line, "second" the other.
+ASS_STYLES = {
+    "default": dict(label="Standard", main=("&H00FFFFFF", 56, 3, 1), second=("&H0000E6FF", 38, 2, 1), outline="&H00000000", box=False),
+    "anime": dict(label="Anime (white with blue edge)", main=("&H00FFFFFF", 58, 3, 1), second=("&H00FFF0E6", 40, 3, 1), outline="&H009C4F1B", box=False),
+    "cinematic": dict(label="Cinematic (gold)", main=("&H0000D7FF", 56, 3, 1), second=("&H00E8E8E8", 38, 2, 1), outline="&H00000000", box=False),
+    "boxed": dict(label="On a dark box", main=("&H00FFFFFF", 54, 4, 0), second=("&H00FFFFFF", 38, 4, 0), outline="&H61000000", box=True),
+    "large": dict(label="Large (for a TV)", main=("&H00FFFFFF", 72, 4, 1), second=("&H0000E6FF", 52, 3, 1), outline="&H00000000", box=False),
+}
+# Arial has no Japanese letters: each language gets a font that does have its own (a player falls back if it is missing).
+FONTS = {"ja": "Yu Gothic", "en": "Arial"}
+
+
+def to_ass(cues: list[dict], mode: str = "en", first: str = "en", width: int = 1920, height: int = 1080, font: str = "",
+           size: int = 0, style: str = "default") -> str:
+    """ASS with the first language on the bottom line and, in "both", the other one smaller above it (or under: see
+    `first`). `style` is one of ASS_STYLES; `font` forces one font for both languages."""
+    st = ASS_STYLES.get(style) or ASS_STYLES["default"]
+    k = size / st["main"][1] if size else 1.0
+    lead = first if first in ("en", "ja") else "en"
+    rows = []
+    for role in ("main", "second"):
+        colour, fs, outline, shadow = st[role]
+        for lang in ("en", "ja"):
+            rows.append(f"Style: {role.title()}{lang.title()},{font or FONTS[lang]},{int(fs * k)},{colour},&H000000FF,{st['outline']},&H64000000,"
+                        f"0,0,0,0,100,100,0,0,{3 if st['box'] else 1},{outline},{shadow},2,60,60,50,1")
     head = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n"
             "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
             "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: Main,{font},{size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,3,1,2,60,60,50,1\n"
-            f"Style: Second,{font},{small},&H0000E6FF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,1,2,60,60,{50 + int(size * 1.25)},1\n\n"
-            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+            + "\n".join(rows) + "\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    lift = 50 + int(st["main"][1] * k * 1.25)
     out = [head]
     for c in cues:
         ja, en = (c.get("ja") or "").strip(), (c.get("en") or "").strip()
         t0, t1 = _hms(c["start"], False, cs=True), _hms(c["end"], False, cs=True)
         if mode == "both" and ja and en:
-            main, second = (en, ja) if first == "en" else (ja, en)
-            out.append(f"Dialogue: 0,{t0},{t1},Main,,0,0,0,,{_ass_text(main)}")
-            out.append(f"Dialogue: 0,{t0},{t1},Second,,0,0,0,,{_ass_text(second)}")
+            text = {"en": en, "ja": ja}
+            other = "ja" if lead == "en" else "en"
+            out.append(f"Dialogue: 0,{t0},{t1},Main{lead.title()},,0,0,0,,{_ass_text(text[lead])}")
+            out.append(f"Dialogue: 0,{t0},{t1},Second{other.title()},,0,0,{lift},,{_ass_text(text[other])}")
         else:
             lines = lines_for(c, mode, first)
             if lines:
-                out.append(f"Dialogue: 0,{t0},{t1},Main,,0,0,0,,{_ass_text(chr(10).join(lines))}")
+                lang = "ja" if (mode == "ja" or (mode == "both" and not en)) else "en"
+                out.append(f"Dialogue: 0,{t0},{t1},Main{lang.title()},,0,0,0,,{_ass_text(chr(10).join(lines))}")
     return "\n".join(out) + "\n"
 
 

@@ -113,6 +113,7 @@ dialog::backdrop{background:#0007}
           <span class="msg">Download</span>
           <select id="dlMode"><option value="both">Japanese + English</option><option value="en">English</option><option value="ja">Japanese</option></select>
           <select id="dlFirst" title="Which language is on top"><option value="en">English on top</option><option value="ja">Japanese on top</option></select>
+          <select id="dlStyle" title="How the .ass file and the burned-in subtitles look"><option value="default">Standard look</option><option value="anime">Anime look</option><option value="cinematic">Cinematic look</option><option value="boxed">Dark box look</option><option value="large">Large (TV)</option></select>
           <button class="small" data-fmt="srt">.srt</button><button class="small" data-fmt="ass">.ass</button><button class="small" data-fmt="vtt">.vtt</button>
         </div>
         <div class="tools">
@@ -154,6 +155,7 @@ dialog::backdrop{background:#0007}
   <div class="row"><div><label>Run on</label><select id="sDev"><option value="auto">Automatic</option><option value="cuda">Video card</option><option value="cpu">Processor</option></select></div>
   <div><label>Longest Japanese line (characters)</label><input type="number" id="sMax" min="10" max="80"></div></div>
   <div class="row"><div><label>AI requests per minute (lower = gentler on free plans)</label><input type="number" id="sRpm" min="1" max="120"></div><div><label>Lines per request</label><input type="number" id="sBatch" min="5" max="100"></div></div>
+  <label>How the AI is asked</label><select id="sStyle"><option value="auto">Automatic (a translation model such as TranslateGemma gets its own one-line prompt)</option><option value="chat">Numbered batches with context (chat models)</option><option value="gemma">TranslateGemma's own one-line prompt</option></select>
   <label><input type="checkbox" id="sHon"> Keep -san, -kun, -senpai in the English</label>
   <div class="hint">The key is kept in a file on this computer only. The first run of a speech model downloads it.</div>
   <div style="margin-top:14px;display:flex;gap:8px;justify-content:flex-end"><button id="sCancel">Close</button><button class="primary" id="sSave">Save</button></div>
@@ -366,13 +368,13 @@ $('#save').onclick = async () => { try { cues = await j('/api/jobs/' + jobId + '
 $('#shiftGo').onclick = () => { const d = parseFloat($('#shift').value) || 0; cues.forEach(c => { c.start = Math.max(0, +(c.start + d).toFixed(3)); c.end = Math.max(0.05, +(c.end + d).toFixed(3)); }); dirty = true; drawCues(); $('#shift').value = 0; };
 document.querySelectorAll('[data-fmt]').forEach(b => b.onclick = async () => {
   if (dirty) await $('#save').onclick();
-  location.href = `/api/jobs/${jobId}/download?fmt=${b.dataset.fmt}&mode=${$('#dlMode').value}&first=${$('#dlFirst').value}`;
+  location.href = `/api/jobs/${jobId}/download?fmt=${b.dataset.fmt}&mode=${$('#dlMode').value}&first=${$('#dlFirst').value}&style=${$('#dlStyle').value}`;
 });
 async function exportVideo(how) {
   if (dirty) await $('#save').onclick();
   $('#edMsg').textContent = how === 'burn' ? 'Drawing the subtitles onto the picture… this takes a while' : 'Putting the subtitles into a new file…';
   try {
-    const r = await api(`/api/jobs/${jobId}/export-video`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ how, mode: $('#dlMode').value }) });
+    const r = await api(`/api/jobs/${jobId}/export-video`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ how, mode: $('#dlMode').value, style: $('#dlStyle').value }) });
     const blob = await r.blob(), a = document.createElement('a'); a.href = URL.createObjectURL(blob);
     a.download = (r.headers.get('content-disposition') || '').match(/filename="?([^";]+)/)?.[1] || 'subbed.mkv'; a.click(); $('#edMsg').textContent = '';
   } catch (e) { $('#edMsg').textContent = ''; toast(e.message, 1); }
@@ -399,12 +401,12 @@ $('#settingsBtn').onclick = async () => {
   $('#sProv').value = s.provider; $('#sBase').value = s.base_url; $('#sAi').value = s.ai_model; $('#sKey').value = ''; $('#sKey').placeholder = s.has_key ? 'a key is saved; paste a new one to replace it' : 'paste a key';
   $('#asrList').innerHTML = Object.entries(ST.models).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join(''); $('#sAsr').value = s.asr_model === 'auto' ? '' : s.asr_model;
   $('#offList').innerHTML = Object.entries(ST.translate_models).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join(''); $('#sOff').value = s.offline_model === 'auto' ? '' : s.offline_model;
-  $('#sDev').value = s.device; $('#sMax').value = s.max_chars; $('#sRpm').value = s.ai_rpm; $('#sBatch').value = s.ai_batch; $('#sHon').checked = !!s.keep_honorifics; $('#dlg').showModal();
+  $('#sDev').value = s.device; $('#sMax').value = s.max_chars; $('#sRpm').value = s.ai_rpm; $('#sBatch').value = s.ai_batch; $('#sStyle').value = s.ai_style || 'auto'; $('#sHon').checked = !!s.keep_honorifics; $('#dlg').showModal();
 };
 $('#sProv').onchange = () => { const p = ST.presets[$('#sProv').value]; if (p && $('#sProv').value !== 'custom') { $('#sBase').value = p.base_url; $('#sAi').value = p.ai_model; } };
 $('#sCancel').onclick = () => $('#dlg').close();
 $('#sSave').onclick = async () => {
-  try { await j('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: $('#sProv').value, api_key: $('#sKey').value, base_url: $('#sBase').value, ai_model: $('#sAi').value, asr_model: $('#sAsr').value.trim() || 'auto', offline_model: $('#sOff').value.trim() || 'auto', device: $('#sDev').value, max_chars: parseInt($('#sMax').value) || 28, ai_rpm: parseInt($('#sRpm').value) || 12, ai_batch: parseInt($('#sBatch').value) || 40, keep_honorifics: $('#sHon').checked }) }); $('#dlg').close(); status(); toast('Saved'); }
+  try { await j('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: $('#sProv').value, api_key: $('#sKey').value, base_url: $('#sBase').value, ai_model: $('#sAi').value, asr_model: $('#sAsr').value.trim() || 'auto', offline_model: $('#sOff').value.trim() || 'auto', device: $('#sDev').value, max_chars: parseInt($('#sMax').value) || 28, ai_rpm: parseInt($('#sRpm').value) || 12, ai_batch: parseInt($('#sBatch').value) || 40, ai_style: $('#sStyle').value, keep_honorifics: $('#sHon').checked }) }); $('#dlg').close(); status(); toast('Saved'); }
   catch (e) { toast(e.message, 1); }
 };
 status().then(refresh);

@@ -33,6 +33,9 @@ class FakeAI:
     def default(self, body):
         """Translate every numbered line as 'EN(<japanese>)'."""
         user = body["messages"][1]["content"]
+        tagged = re.findall(r"\[TRANSLATE_(\d+)\](.*?)\[/TRANSLATE_\1\]", user, flags=re.S)
+        if tagged:
+            return self.reply("\n".join(f"[TRANSLATE_{i}]EN({t})[/TRANSLATE_{i}]" for i, t in tagged))
         lines = re.findall(r"^(\d+): (.*)$", user.split("Translate these lines:")[-1], flags=re.M)
         return self.reply(json.dumps([{"i": int(i), "en": f"EN({t})"} for i, t in lines], ensure_ascii=False))
 

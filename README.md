@@ -86,3 +86,20 @@ Local services are not rate-limited and may take up to 15 minutes per batch.
 By default AniSub stops after it has written the Japanese (AI translation only). It finds the names in it, puts a suggested
 English spelling for each into the glossary, and waits. Open the episode, check the spellings in the box, and press
 **Continue to translation**. Untick *Stop after listening…* on the new-episode card to run straight through.
+
+## How the translation is asked (and checked)
+
+Some of this follows ideas from [rockbenben/subtitle-translator](https://github.com/rockbenben/subtitle-translator) (MIT), written again here.
+
+* **Numbered tags.** Each line goes out as `[TRANSLATE_3]…[/TRANSLATE_3]` and comes back the same way, so an answer is tied to its
+  line by number. The next few lines are sent as context only.
+* **Checks on the answer.** A reply numbered from 1, a sentence stuffed into one line, a copied neighbouring Japanese line, or two
+  neighbouring lines with identical English are not trusted; just those lines are asked again, one by one.
+* **Names.** Only the glossary entries a request can use are sent. A line whose name came out spelled differently gets one strict
+  retry, and a name left in Japanese is swapped for its English.
+* **Local models** get 10 lines per request instead of 40.
+* **TranslateGemma** (chosen automatically by its name, or in Settings → *How the AI is asked*) is sent its own one-line prompt,
+  with no context or glossary (it does not follow instructions): through Ollama's raw mode, or the `/completions` endpoint of
+  LM Studio, llama.cpp or vLLM. Names are applied afterwards by swapping any Japanese name left in the answer.
+* **.ass looks.** Each language gets a font that has its letters (Yu Gothic for Japanese), with the choices Standard, Anime,
+  Cinematic, Dark box and Large; the same choice applies to burned-in subtitles.

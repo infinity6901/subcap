@@ -59,7 +59,7 @@ def test_ass_has_two_styles_for_both_and_escapes_braces():
     ass = subs.to_ass([{"start": 0, "end": 1, "ja": "あ{b}", "en": "A\nB"}], "both")
     assert "Style: Main" in ass and "Style: Second" in ass
     lines = [l for l in ass.splitlines() if l.startswith("Dialogue")]
-    assert len(lines) == 2 and "Main,,0,0,0,,A\\NB" in lines[0] and "あ｛b｝" in lines[1] and "0:00:00.00,0:00:01.00" in lines[0]
+    assert len(lines) == 2 and "MainEn,,0,0,0,,A\\NB" in lines[0] and "あ｛b｝" in lines[1] and "0:00:00.00,0:00:01.00" in lines[0]
     assert len([l for l in subs.to_ass(CUES, "en").splitlines() if l.startswith("Dialogue")]) == 2
 
 
@@ -82,3 +82,16 @@ def test_a_split_line_is_cut_where_its_words_really_are():
     assert [(x["ja"], x["start"], x["end"]) for x in out] == [("今日はいい天気ですね。", 1, 4.5), ("散歩に行きましょう", 6, 8)]
     c["words"] = [(1, 2, "ちがう")]                                         # words that do not spell the text: back to dividing by length
     assert subs.shape([c], max_chars=14)[0]["start"] == 0
+
+
+def test_ass_gives_each_language_a_font_that_has_its_letters_and_has_looks():
+    cu = [{"start": 1, "end": 3, "ja": "こんにちは", "en": "Hello"}, {"start": 4, "end": 5, "ja": "なに", "en": ""}]
+    a = subs.to_ass(cu, "both", "en")
+    assert "Style: MainEn,Arial," in a and "Style: MainJa,Yu Gothic," in a and "Style: SecondJa,Yu Gothic," in a
+    assert ",MainEn,,0,0,0,,Hello" in a and ",SecondJa,,0,0," in a and ",MainJa,,0,0,0,,なに" in a        # a Japanese-only line gets the Japanese font
+    jp = subs.to_ass(cu, "ja")
+    assert ",MainJa,,0,0,0,,こんにちは" in jp and "Hello" not in jp
+    assert "&H009C4F1B" in subs.to_ass(cu, "both", style="anime")                       # the blue edge
+    assert ",3,4,0,2,60,60,50,1" in subs.to_ass(cu, "both", style="boxed")               # BorderStyle 3 = a box
+    assert "Style: MainEn,Meiryo," in subs.to_ass(cu, "both", font="Meiryo")
+    assert subs.to_ass(cu, "both", style="nonsense") == subs.to_ass(cu, "both")

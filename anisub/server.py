@@ -195,7 +195,7 @@ def video(jid: str):
 
 
 @app.get("/api/jobs/{jid}/download")
-def download(jid: str, fmt: str = "srt", mode: str = "", first: str = "en"):
+def download(jid: str, fmt: str = "srt", mode: str = "", first: str = "en", style: str = "default"):
     j = _job(jid)
     if fmt not in subs.FORMATS:
         raise HTTPException(400, "fmt must be srt, vtt or ass")
@@ -206,7 +206,8 @@ def download(jid: str, fmt: str = "srt", mode: str = "", first: str = "en"):
     if not cu:
         raise HTTPException(409, "There are no subtitles yet")
     fn, mime = subs.FORMATS[fmt]
-    body = fn(cu, mode, first if first in ("en", "ja") else "en")
+    first = first if first in ("en", "ja") else "en"
+    body = fn(cu, mode, first, style=style) if fmt == "ass" else fn(cu, mode, first)
     stem = _safe_name(Path(j["name"]).stem)
     tag = {"ja": "ja", "en": "en", "both": "ja-en"}[mode]
     return Response(body.encode("utf-8-sig") if fmt != "vtt" else body.encode("utf-8"), media_type=mime,
@@ -236,7 +237,7 @@ async def export_video(jid: str, request: Request):
     try:
         if how == "burn":
             ass = out_dir / "subs.ass"
-            ass.write_text(subs.to_ass(cu, mode), encoding="utf-8")
+            ass.write_text(subs.to_ass(cu, mode, style=str(body.get("style") or "default")), encoding="utf-8")
             dst = out_dir / f"{stem}.subbed.mp4"
             await _blocking(media.burn, src, ass, dst)
         else:

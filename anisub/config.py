@@ -43,6 +43,7 @@ DEFAULTS = {
     "max_chars": 28,              # longest Japanese subtitle line before it is cut
     "keep_honorifics": True,      # -san, -kun, -senpai stay in the English
     "ai_rpm": 12,                 # most requests a minute sent to the AI service (free plans are strict; lower is gentler)
+    "ai_style": "auto",           # auto | chat | gemma: how the AI is asked (see translate.style_of)
     "ai_batch": 40,               # lines per request: fewer, larger requests
 }
 
@@ -70,6 +71,8 @@ def save(new: dict) -> dict:
             continue
         if k in ("asr_model", "offline_model"):
             v = str(v or "auto").strip()[:200] or "auto"
+        if k == "ai_style" and v not in ("auto", "chat", "gemma"):
+            continue
         if k == "api_key" and v in (None, "", "••••"):      # the page never gets the key back, so "unchanged" is not "erase"
             continue
         cur[k] = v
